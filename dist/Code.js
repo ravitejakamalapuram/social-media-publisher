@@ -967,8 +967,8 @@ const Instagram = {
     const watch = media.map((m) => {
       if (refused >= 3) return null;
       try {
-        // A carousel has no watch numbers, only shares and saves.
-        const metric = m.media_type === 'CAROUSEL_ALBUM' ? 'shares,saved' : 'reels_skip_rate,ig_reels_avg_watch_time,shares,saved';
+        // Only Reels have watch numbers; carousels and photos report shares and saves.
+        const metric = igType_(m) === 'reel' ? 'reels_skip_rate,ig_reels_avg_watch_time,shares,saved' : 'shares,saved';
         const r = metaGet_(`/${m.id}/insights`, { metric, access_token: c.token });
         refused = 0;
         return r;
@@ -978,7 +978,7 @@ const Instagram = {
     return {
       followers: me.followers_count == null ? null : me.followers_count,
       posts: media.map((m, i) => ({
-        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, type: m.media_type === 'CAROUSEL_ALBUM' ? 'carousel' : 'reel', likes: m.like_count == null ? null : m.like_count,
+        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, type: igType_(m), likes: m.like_count == null ? null : m.like_count,
         comments: m.comments_count == null ? null : m.comments_count, views: ins[i] && metaMetric_(ins[i], 'views'), reach: ins[i] && metaMetric_(ins[i], 'reach'),
         skipRate: num(watch[i], 'reels_skip_rate'), avgWatchTime: num(watch[i], 'ig_reels_avg_watch_time'), shares: num(watch[i], 'shares'), saves: num(watch[i], 'saved'),
       })),
@@ -1029,6 +1029,11 @@ const Instagram = {
  * The video: {"driveFileId": ...}, {"url": "https://..."} or both. With a url, Instagram fetches the video
  * itself, which is the dependable way; the Drive file is then only the fallback.
  */
+/** reel, carousel or image, from Instagram's media_type (an old post without one counts as a reel). */
+function igType_(m) {
+  return { CAROUSEL_ALBUM: 'carousel', IMAGE: 'image' }[m.media_type] || 'reel';
+}
+
 /** Carousel images: 2 to 10 public https links to JPGs, which must stay up until the job is done. */
 function igImages_(list) {
   if (list === undefined || list === null) return null;
