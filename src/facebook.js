@@ -146,13 +146,20 @@ const FB_STEPS = {
 
   upload(p, s, ctx, c) {
     if (s.mode === 'video') return 'next';
+    // A job saved by an older version may hold a size measured on a file the build has since replaced, or a
+    // part of a small file that Meta will never take the rest of: measure again, and start a new Reel.
+    if (!s.offset || (s.offset < s.size && s.size <= FB_WHOLE_BYTES)) {
+      if (s.offset) { delete s.reelId; delete s.uploadUrl; }
+      delete s.size;
+    }
     if (!s.reelId) FB_STEPS.start(p, s, ctx, c);  // a refused whole upload starts again with a new Reel
     metaFileSize_(p, s);
     // Reels uploads refuse a part of the file ("Partial request (did not match length of file)"), so a file that
     // fits in one fetch goes in one request; only a larger one is sent in parts.
     if (s.offset === 0 && s.size <= FB_WHOLE_BYTES) {
       try {
-        metaUpload_(s.uploadUrl, c.token, driveRange_(p.video.driveFileId, 0, s.size - 1), 0, s.size);
+        const bytes = driveRange_(p.video.driveFileId, 0, s.size - 1);
+        metaUpload_(s.uploadUrl, c.token, bytes, 0, bytes.length);
       } catch (e) {  // a refused upload may hold a part already; the retry starts a new Reel instead
         delete s.reelId;
         delete s.uploadUrl;
