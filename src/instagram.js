@@ -1,5 +1,5 @@
 /**
- * Instagram adapter: posts a video from Drive as a Reel on the Instagram professional account linked
+ * Instagram adapter: posts a video from Drive as a Reel, or 2 to 10 images as a carousel, on the Instagram professional account linked
  * to the connected Facebook Page (see src/meta.js). Instagram has no private or scheduled posts in its
  * API, so publishAt makes the job wait in the queue until then.
  */
@@ -10,7 +10,9 @@ const Instagram = {
   limits: { caption: 2200, hashtags: 5, title: 100, seconds: 900 },
 
   validate(p, now) {
-    const video = igVideo_(p.video);
+    const images = igImages_(p.images);
+    if (images && p.video) throw new ApiError('invalid', 'Send either video (a Reel) or images (a carousel), not both');
+    const video = images ? null : igVideo_(p.video);
     const caption = optText_(p.caption, 'caption', Instagram.limits.caption);
     const tags = (caption || '').match(/(?<!\S)#[^\s#]+/g) || [];
     if (tags.length > Instagram.limits.hashtags) {
@@ -33,8 +35,9 @@ const Instagram = {
       throw new ApiError('invalid', 'collaborators must be a list of up to 3 Instagram usernames');
     }
     collaborators = collaborators.map((u) => u.replace(/^@/, ''));
+    if (images && (coverMs !== null || coverUrl !== null)) throw new ApiError('invalid', 'coverUrl and coverAtMs are for Reels; a carousel shows its first image');
     return {
-      firstComment, collaborators,
+      firstComment, collaborators, images,
       video, caption, coverAtMs: coverMs, coverUrl, shareToFeed: optBool_(p.shareToFeed, 'shareToFeed') !== false,
       title: optText_(p.title, 'title', Instagram.limits.title) || (caption || '').split('\n')[0].slice(0, Instagram.limits.title),
       notBefore: publishAt,
@@ -58,7 +61,7 @@ const Instagram = {
   stats(limit) {
     const c = metaConfig_(true);
     const me = metaGet_(`/${c.igId}`, { fields: 'followers_count', access_token: c.token });
-    const media = metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,timestamp,like_count,comments_count', limit, access_token: c.token }).data || [];
+    const media = metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,timestamp,like_count,comments_count,media_type', limit, access_token: c.token }).data || [];
     const ins = metaInsightsEach_(media, (m) => metaGet_(`/${m.id}/insights`, { metric: 'views,reach', access_token: c.token }));
     // One post Instagram refuses (a photo, an old Reel) must not blank the rest, so each is tried by itself;
     // three refusals in a row mean the metrics are not available at all, and the asking stops.
@@ -66,7 +69,9 @@ const Instagram = {
     const watch = media.map((m) => {
       if (refused >= 3) return null;
       try {
-        const r = metaGet_(`/${m.id}/insights`, { metric: 'reels_skip_rate,ig_reels_avg_watch_time,shares,saved', access_token: c.token });
+        // Only Reels have watch numbers; carousels and photos report shares and saves.
+        const metric = igType_(m) === 'reel' ? 'reels_skip_rate,ig_reels_avg_watch_time,shares,saved' : 'shares,saved';
+        const r = metaGet_(`/${m.id}/insights`, { metric, access_token: c.token });
         refused = 0;
         return r;
       } catch (e) { refused += 1; console.log(`Instagram watch numbers for ${m.id}: ${e.message}`); return null; }
@@ -75,7 +80,7 @@ const Instagram = {
     return {
       followers: me.followers_count == null ? null : me.followers_count,
       posts: media.map((m, i) => ({
-        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, likes: m.like_count == null ? null : m.like_count,
+        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, type: igType_(m), likes: m.like_count == null ? null : m.like_count,
         comments: m.comments_count == null ? null : m.comments_count, views: ins[i] && metaMetric_(ins[i], 'views'), reach: ins[i] && metaMetric_(ins[i], 'reach'),
         skipRate: num(watch[i], 'reels_skip_rate'), avgWatchTime: num(watch[i], 'ig_reels_avg_watch_time'), shares: num(watch[i], 'shares'), saves: num(watch[i], 'saved'),
       })),
@@ -126,6 +131,21 @@ const Instagram = {
  * The video: {"driveFileId": ...}, {"url": "https://..."} or both. With a url, Instagram fetches the video
  * itself, which is the dependable way; the Drive file is then only the fallback.
  */
+/** reel, carousel or image, from Instagram's media_type (an old post without one counts as a reel). */
+function igType_(m) {
+  return { CAROUSEL_ALBUM: 'carousel', IMAGE: 'image' }[m.media_type] || 'reel';
+}
+
+/** Carousel images: 2 to 10 public https links to JPGs, which must stay up until the job is done. */
+function igImages_(list) {
+  if (list === undefined || list === null) return null;
+  if (!Array.isArray(list) || list.length < 2 || list.length > 10
+    || !list.every((u) => typeof u === 'string' && u.length <= 2000 && /^https:\/\/[^\s]+$/.test(u))) {
+    throw new ApiError('invalid', 'images must be a list of 2 to 10 public https links to JPG images');
+  }
+  return list.slice();
+}
+
 function igVideo_(v) {
   if (!v || typeof v !== 'object' || v.url === undefined || v.url === null) {
     const file = optFile_(v, 'video');
@@ -148,16 +168,39 @@ let IG_POLL_MS = 40 * 1000;
 
 /** Forgets the container, so the job's next try starts again from the container step. */
 function igStartOver_(s, ctx) {
-  ['containerId', 'uploadUrl', 'byUrl', 'uploadDoubt', 'processSince', 'size'].forEach((k) => { delete s[k]; });
+  ['containerId', 'children', 'uploadUrl', 'byUrl', 'uploadDoubt', 'processSince', 'size'].forEach((k) => { delete s[k]; });
   s.offset = 0;
   s.stepIndex = 0;
   ctx.save();
+}
+
+/**
+ * A carousel is one container per image (is_carousel_item), then a CAROUSEL container that lists them.
+ * Each image container is saved as it is made, so a retry does not make it twice.
+ */
+function igCarouselContainer_(p, s, ctx, c) {
+  s.children = s.children || [];
+  for (let i = s.children.length; i < p.images.length; i++) {
+    const r = metaPost_(`/${c.igId}/media`, { image_url: p.images[i], is_carousel_item: 'true', access_token: c.token });
+    s.children.push(r.id);
+    ctx.save();
+  }
+  const r = metaPost_(`/${c.igId}/media`, Object.assign({
+    media_type: 'CAROUSEL', children: s.children.join(','), caption: p.caption, access_token: c.token,
+  }, (p.collaborators || []).length ? { collaborators: JSON.stringify(p.collaborators) } : {}));
+  s.containerId = r.id;
+  s.byUrl = true;
+  s.uploadUrl = null;
+  delete s.processSince;
+  ctx.save();
+  return 'next';
 }
 
 const IG_STEPS = {
   /** With a video link Instagram fetches the file itself; without one the upload step sends it from Drive. */
   container(p, s, ctx, c) {
     if (s.containerId) return 'next';
+    if (p.images) return igCarouselContainer_(p, s, ctx, c);
     const byUrl = !!p.video.url && !s.urlFailed;
     const r = metaPost_(`/${c.igId}/media`, Object.assign({
       media_type: 'REELS', caption: p.caption, share_to_feed: String(p.shareToFeed), thumb_offset: p.coverAtMs, access_token: c.token,
@@ -227,6 +270,7 @@ const IG_STEPS = {
       }
       if (r.status_code === 'ERROR' || r.status_code === 'EXPIRED') {
         const why = `${r.status_code}): ${r.status || 'no reason given'}`;
+        if (p.images) throw new ApiError('upstream', `Instagram could not make the carousel (${why}. Images must be public JPG links, up to 8 MB each.`);
         if (s.byUrl && p.video.driveFileId) {
           s.urlFailed = why;
           igStartOver_(s, ctx);
