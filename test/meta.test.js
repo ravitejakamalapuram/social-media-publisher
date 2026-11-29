@@ -210,10 +210,14 @@ test('instagram: an upload error with no reason is retried, not failed', () => {
 
 test('stats: followers and per-post numbers for instagram and facebook', () => {
   const t = setup();
+  t.google.meta.m8Type = 'CAROUSEL_ALBUM';
   const ig = t.call('GET', { action: 'stats', token: t.admin, platform: 'instagram' });
   assert.equal(ig.ok, true, JSON.stringify(ig));
   assert.equal(ig.followers, 41);
-  assert.deepEqual(ig.posts[0], { url: 'https://www.instagram.com/reel/m7/', title: 'Why Hubble is falling', at: '2026-11-15T00:00:00+0000', likes: 40, comments: 3, views: 812, reach: 700, skipRate: 61.5, avgWatchTime: 9200, shares: 4, saves: 2 });
+  assert.deepEqual(ig.posts[0], { url: 'https://www.instagram.com/reel/m7/', title: 'Why Hubble is falling', at: '2026-11-15T00:00:00+0000', type: 'reel', likes: 40, comments: 3, views: 812, reach: 700, skipRate: 61.5, avgWatchTime: 9200, shares: 4, saves: 2 });
+  assert.equal(ig.posts[1].type, 'carousel');
+  assert.equal(ig.posts[1].saves, 11);
+  assert.equal(ig.posts[1].skipRate, null);
   const fb = t.call('GET', { action: 'stats', token: t.admin, platform: 'facebook' });
   assert.equal(fb.followers, 3);
   assert.deepEqual(fb.posts[0], { url: 'https://www.facebook.com/reel/v1', title: 'Mangroves', at: '2026-11-15T00:00:00+0000', likes: 9, comments: 1, views: 150, reach: null });
@@ -424,4 +428,27 @@ test('facebook: a video over 90 s goes up as a Page video from video.url; withou
   const failed = t.call('GET', { action: 'get', token: t.admin, id: bad.job.id }).job;
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /150 s; Facebook Reels take at most 90 s. Send video.url/);
+});
+
+test('instagram: images post as a carousel, one container per image, and bad image lists are refused', () => {
+  const t = setup();
+  const imgs = ['https://x.example/1.jpg', 'https://x.example/2.jpg', 'https://x.example/3.jpg'];
+  const q = t.call('POST', { action: 'publish', token: t.admin, platform: 'instagram', images: imgs, caption: 'Why GPS works #science' });
+  assert.equal(q.ok, true, JSON.stringify(q));
+  runAll(t);
+  const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
+  assert.equal(job.status, 'done', JSON.stringify(job));
+  const ups = t.google.meta.uploads;
+  assert.deepEqual(['c1', 'c2', 'c3'].map((k) => ups[k].params.image_url), imgs);
+  assert.equal(ups.c1.params.is_carousel_item, 'true');
+  assert.equal(ups.c4.params.media_type, 'CAROUSEL');
+  assert.equal(ups.c4.params.children, 'c1,c2,c3');
+  assert.equal(ups.c4.params.caption, 'Why GPS works #science');
+  assert.deepEqual(t.google.meta.published, [{ id: 'm1', container: 'c4' }]);
+  const one = t.call('POST', { action: 'publish', token: t.admin, platform: 'instagram', images: [imgs[0]] });
+  assert.match(one.error.message, /2 to 10/);
+  const http = t.call('POST', { action: 'publish', token: t.admin, platform: 'instagram', images: ['http://x/1.jpg', imgs[1]] });
+  assert.match(http.error.message, /https/);
+  const both = t.call('POST', { action: 'publish', token: t.admin, platform: 'instagram', images: imgs, video: { driveFileId: 'vid' } });
+  assert.match(both.error.message, /not both/);
 });
