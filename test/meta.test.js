@@ -121,6 +121,27 @@ test('facebook: a refused whole upload starts a new Reel on the retry', () => {
   assert.deepEqual(t.google.meta.uploads.r2.got, t.google.files.vid.bytes);
 });
 
+test('facebook: a retried job with a stale size or a part from an older version starts a new whole upload', () => {
+  const t = setup();
+  t.google.meta.wholeOnly = true;
+  t.google.meta.failNextUpload = true;
+  const q = t.call('POST', { action: 'publish', token: t.admin, platform: 'facebook', video: { driveFileId: 'vid' }, description: 'Tides' });
+  t.call('POST', { action: 'run', token: t.admin });
+  // what an older version left behind: a part sent, and the size of a file the build has since replaced
+  const col = (n) => t.sheet.rows[0].indexOf(n);
+  const row = t.sheet.rows[1];
+  const state = JSON.parse(row[col('state')]);
+  state.offset = 2;
+  state.size = t.google.files.vid.bytes.length + 7;
+  state.reelId = 'old';
+  row[col('state')] = JSON.stringify(state);
+  row[col('notBefore')] = '';
+  runAll(t);
+  const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
+  assert.equal(job.status, 'done', JSON.stringify(job));
+  assert.deepEqual(t.google.meta.uploads.r2.got, t.google.files.vid.bytes);
+});
+
 test('facebook: thumbnail becomes the Reel cover; a refusal is a warning and the Reel still posts', () => {
   const t = setup();
   t.google.files.img = { name: 'a.jpg', mime: 'image/jpeg', bytes: [1, 2, 3] };
