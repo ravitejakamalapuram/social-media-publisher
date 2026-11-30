@@ -74,6 +74,13 @@ function driveRange_(id, start, end) {
   return r.getContent();
 }
 
+/** The same range as a Blob: a file of tens of MB as a JS byte array runs Apps Script out of memory (seen 30 Nov 2026 on 29 MB). */
+function driveRangeBlob_(id, start, end) {
+  const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
+  if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
+  return r.getBlob();
+}
+
 function driveBytes_(id) {
   const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`);
   if (r.getResponseCode() !== 200) throw upstreamError_(r);

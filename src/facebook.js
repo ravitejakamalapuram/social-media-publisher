@@ -158,8 +158,7 @@ const FB_STEPS = {
     // fits in one fetch goes in one request; only a larger one is sent in parts.
     if (s.offset === 0 && s.size <= FB_WHOLE_BYTES) {
       try {
-        const bytes = driveRange_(p.video.driveFileId, 0, s.size - 1);
-        metaUpload_(s.uploadUrl, c.token, bytes, 0, bytes.length);
+        metaUpload_(s.uploadUrl, c.token, driveRangeBlob_(p.video.driveFileId, 0, s.size - 1), 0, s.size);
       } catch (e) {  // a refused upload may hold a part already; the retry starts a new Reel instead
         delete s.reelId;
         delete s.uploadUrl;
