@@ -197,6 +197,13 @@ function driveRange_(id, start, end) {
   return r.getContent();
 }
 
+/** The same range as a Blob: a file of tens of MB as a JS byte array runs Apps Script out of memory (seen 30 Nov 2026 on 29 MB). */
+function driveRangeBlob_(id, start, end) {
+  const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
+  if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
+  return r.getBlob();
+}
+
 function driveBytes_(id) {
   const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`);
   if (r.getResponseCode() !== 200) throw upstreamError_(r);
@@ -1373,8 +1380,7 @@ const FB_STEPS = {
     // fits in one fetch goes in one request; only a larger one is sent in parts.
     if (s.offset === 0 && s.size <= FB_WHOLE_BYTES) {
       try {
-        const bytes = driveRange_(p.video.driveFileId, 0, s.size - 1);
-        metaUpload_(s.uploadUrl, c.token, bytes, 0, bytes.length);
+        metaUpload_(s.uploadUrl, c.token, driveRangeBlob_(p.video.driveFileId, 0, s.size - 1), 0, s.size);
       } catch (e) {  // a refused upload may hold a part already; the retry starts a new Reel instead
         delete s.reelId;
         delete s.uploadUrl;

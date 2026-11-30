@@ -119,6 +119,7 @@ test('facebook: a refused whole upload starts a new Reel on the retry', () => {
   const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
   assert.equal(job.status, 'done', JSON.stringify(job));
   assert.deepEqual(t.google.meta.uploads.r2.got, t.google.files.vid.bytes);
+  assert.equal(t.google.meta.uploads.r2.blob, true, 'a whole upload goes as a Blob, not a JS byte array (memory)');
 });
 
 test('facebook: a retried job with a stale size or a part from an older version starts a new whole upload', () => {
