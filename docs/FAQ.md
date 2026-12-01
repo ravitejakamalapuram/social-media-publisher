@@ -59,6 +59,7 @@ The HTTP status is always 200. Look at the body: `{"ok": true, ...}` or `{"ok": 
 | `platforms` | Lists the platforms and each one's `limits`: text, and `seconds`, the longest video it takes (see "Where are the text limits?" and "How long can a video be?"). |
 | `video` | A Drive video's `name`, `size` and `seconds`, from Drive's own metadata, with `driveFileId`. No download, so it works for any file size. `seconds` is null until Drive has measured the video. |
 | `channel` | Shows which YouTube channel it posts to. Send `"platform": "linkedin"` for the LinkedIn profile and when its sign-in runs out, or `"threads"` for the Threads profile. |
+| `connections` | Checks every connected account and says whether its sign-in still works. See "How do I know every account is still connected?" |
 | `publish` | Queues a post. Returns a job. |
 | `get` | One job, by `id` or by your `key`. |
 | `list` | Recent jobs, newest first. Filters: `status`, `platform`, `limit` (max 200). |
@@ -266,12 +267,23 @@ Yes, the same way as YouTube. The first Page (with its Instagram account) is the
 3. Add `"account":"second"` to any Instagram or Facebook call: `publish`, `channel`, `stats`, `comments`, `reply`.
 Leave `account` out and the call uses the main Page, as before. A publish to an account that is not connected fails at once with `not_connected`. Each Instagram account has its own 50 posts a day.
 
+### How do I know every account is still connected?
+`{"action":"connections"}` with any token checks every connected YouTube channel, Facebook Page, Instagram account and Threads profile with one or two small reads, and posts nothing. Each row has `platform`, `account` (null for the main one), `status`, `title`, `expiresAt`, `error`, `note` and `reconnectUrl`.
+- `ok`: the sign-in works.
+- `expiring`: it works, but ends within 14 days. Meta Page tokens don't expire, but Meta ends their data access 90 days after the last sign-in; Threads tokens last 60 days and renew themselves when used, and this check renews them too.
+- `broken`: the platform no longer accepts it (revoked, password changed, Instagram unlinked from the Page). Posts to it will fail.
+- `unknown`: the check itself hit a rate limit or an outage. Try later.
+`note` lists Meta permissions the sign-in is missing. YouTube gives no expiry date, so a YouTube sign-in shows `broken` only once it has stopped working. The Inbox client runs this once a day and files a to-do for each broken or expiring account.
+
+### How do I reconnect an account?
+Open the row's `reconnectUrl`. It works for 30 days and needs no token, and it shows a page with one Sign in button that starts that account's usual sign-in. Open it in a browser signed in as the account's owner. It only accepts the same channel, Page or profile as before: pick another one and nothing changes. The link is signed with a key the script makes for itself (`RECONNECT_KEY`). If the script never saw which channel or profile an account had, the page says so, and an admin uses `connectYouTube`, `connectMeta` or `connectThreads` instead.
+
 ### How do I set it up?
 See the [README](../README.md#set-up-once).
 
 ### What is not in git, and what do I redo on a new Google account or machine?
 The code, `dist/Code.js` and the two time triggers (`runQueue` every 5 minutes, `deployLatest` hourly, both made by `setup`) are in git. Not in git, so redo them by hand:
-1. **Script Properties** (Project Settings in the editor), names only: `TOKENS` (client tokens), `SHEET_ID`, `SOURCE_REPO` and `SOURCE_BRANCH` (where `deployLatest` pulls code), `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID`, `META_PAGE_ID`, `META_PAGE_TOKEN`, `META_IG_ID` (and the same with `_<ACCOUNT>` for each extra Page), `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, the Threads ones (`THREADS_APP_ID`, `THREADS_APP_SECRET`, then `THREADS_TOKEN`, `THREADS_USER_ID`, `THREADS_EXPIRES_AT`, `THREADS_RENEWED_AT` written by the sign-in), and the LinkedIn ones (`LI_*`, parked). The rest (`DEPLOYED_HASH`, `REF_DEPLOYED_AT`, `WORKER_UNTIL`, `LI_EXPIRES_AT`) the code writes itself. Never write values into the repo.
+1. **Script Properties** (Project Settings in the editor), names only: `TOKENS` (client tokens), `SHEET_ID`, `SOURCE_REPO` and `SOURCE_BRANCH` (where `deployLatest` pulls code), `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID`, `META_PAGE_ID`, `META_PAGE_TOKEN`, `META_IG_ID` (and the same with `_<ACCOUNT>` for each extra Page), `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, the Threads ones (`THREADS_APP_ID`, `THREADS_APP_SECRET`, then `THREADS_TOKEN`, `THREADS_USER_ID`, `THREADS_EXPIRES_AT`, `THREADS_RENEWED_AT` written by the sign-in), and the LinkedIn ones (`LI_*`, parked). The rest (`RECONNECT_KEY`, `YT_CHANNEL_ID`, `DEPLOYED_HASH`, `REF_DEPLOYED_AT`, `WORKER_UNTIL`, `LI_EXPIRES_AT`) the code writes itself. Never write values into the repo.
 2. **The OAuth consents**, which only a person can click: the Meta app login (Instagram and the Page) and the YouTube channel connection. Run `connectYouTubeAccount` for each channel.
 3. **Token expiry**: the Meta Page token lasts about 60 days and Google OAuth apps left in "Testing" mode lose their refresh token after 7 days. Move the Google app to production, and put a calendar reminder to reconnect Meta.
 4. **A new `/exec` URL.** Update `SOCIAL_URL` in the studio repo's GitHub secrets (and `SOCIAL_TOKEN` if you made a new token).
