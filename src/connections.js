@@ -155,3 +155,50 @@ function sameText_(a, b) {
 function htmlEscape_(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// ---------- open sign-in return ----------
+// By default a sign-in returns to the script's /usercallback, which Google only accepts in a browser signed in to the
+// script owner's Google account. When the Script Property OAUTH_OPEN_REDIRECT lists a kind (youtube, meta, threads),
+// that kind returns to this web app's own address instead, so the sign-in works in any browser profile. The state is
+// then signed with RECONNECT_KEY and runs out after 10 minutes. The web app address must first be added as a redirect
+// URI in that provider's app settings (see the FAQ).
+
+const OAUTH_CALLBACKS = { youtube: () => youTubeCallback, meta: () => metaCallback, threads: () => threadsCallback };
+
+function oauthOpen_(kind) {
+  return String(props_().getProperty('OAUTH_OPEN_REDIRECT') || '').split(',').map((s) => s.trim()).includes(kind);
+}
+
+function oauthRedirect_(kind) {
+  return oauthOpen_(kind) ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+}
+
+/** The OAuth state: a signed one for an open return, else an Apps Script state token for /usercallback. */
+function oauthState_(kind, method, args) {
+  if (!oauthOpen_(kind)) {
+    let t = ScriptApp.newStateToken().withMethod(method);
+    Object.keys(args).forEach((k) => { t = t.withArgument(k, args[k]); });
+    return t.withTimeout(600).createToken();
+  }
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000 }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return `${body}.${reconnectSig_(`oauth:${body}`)}`;
+}
+
+/** True when a GET is a provider sending the user back with our signed state. */
+function isOauthReturn_(q) {
+  return !!(q && q.state && /^[\w-]+\.[\w-]+$/.test(String(q.state)) && (q.code || q.error));
+}
+
+/** GET ?code=...&state=... from the provider: checks the signed state, then runs that kind's callback. */
+function oauthReturn_(q) {
+  const fail = (text) => HtmlService.createHtmlOutput(`<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto">${htmlEscape_(text)}</div>`).setTitle('Sign-in');
+  const [body, sig] = String(q.state).split('.');
+  if (!sameText_(sig, reconnectSig_(`oauth:${body}`))) return fail('This sign-in link is not valid. Open the reconnect link again.');
+  let s;
+  try { s = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString()); } catch (e) { return fail('This sign-in link is not valid. Open the reconnect link again.'); }
+  if (!(s.u > Date.now())) return fail('This sign-in took longer than 10 minutes. Open the reconnect link again.');
+  if (q.error) return fail(`Sign-in was cancelled (${q.error_description || q.error}). Nothing changed.`);
+  const cb = OAUTH_CALLBACKS[s.k];
+  if (!cb) return fail('This sign-in link is not valid.');
+  return cb()({ parameter: Object.assign({}, s.a, { code: q.code }) });
+}

@@ -41,10 +41,9 @@ function connectYouTube(account, expect) {
   if (!p.getProperty('YT_CLIENT_ID') || !p.getProperty('YT_CLIENT_SECRET')) {
     throw new Error('Add the YT_CLIENT_ID and YT_CLIENT_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name)
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
+  const state = oauthState_('youtube', 'youTubeCallback', { account: name, expect: typeof expect === 'string' ? expect : '' });
   const q = {
-    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code',
+    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: oauthRedirect_('youtube'), response_type: 'code',
     scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state,
   };
   const url = `https://accounts.google.com/o/oauth2/v2/auth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
@@ -68,7 +67,7 @@ function youTubeCallback(req) {
     method: 'post', muteHttpExceptions: true,
     payload: {
       code: req.parameter.code, client_id: p.getProperty('YT_CLIENT_ID'), client_secret: p.getProperty('YT_CLIENT_SECRET'),
-      redirect_uri: ytRedirectUri_(), grant_type: 'authorization_code',
+      redirect_uri: oauthRedirect_('youtube'), grant_type: 'authorization_code',
     },
   });
   const t = JSON.parse(r.getContentText());

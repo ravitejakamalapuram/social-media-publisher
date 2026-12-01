@@ -96,9 +96,8 @@ function connectThreads(account, expect) {
   if (!p.getProperty('THREADS_APP_ID') || !p.getProperty('THREADS_APP_SECRET')) {
     throw new Error('Add the THREADS_APP_ID and THREADS_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('threadsCallback').withArgument('account', name)
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: ytRedirectUri_(), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
+  const state = oauthState_('threads', 'threadsCallback', { account: name, expect: typeof expect === 'string' ? expect : '' });
+  const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: oauthRedirect_('threads'), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
   const url = `https://threads.net/oauth/authorize?${metaQuery_(q)}`;
   console.log(`Open this link signed in to the Threads profile${name ? ` for the account "${name}"` : ''} and press Allow (valid 10 minutes):\n${url}`);
   return url;
@@ -117,7 +116,7 @@ function threadsCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('THREADS_APP_ID'), client_secret: p.getProperty('THREADS_APP_SECRET') };
-    const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: oauthRedirect_('threads'), code: prm.code }, app));
     const long = threadsFetch_('get', `${THREADS}/access_token`, { grant_type: 'th_exchange_token', client_secret: app.client_secret, access_token: short.access_token });
     // The id from /me comes back as text; short.user_id is a JSON number that can lose digits.
     const me = threadsGet_('/me', { fields: 'id', access_token: long.access_token }).id;

@@ -6,7 +6,12 @@
  *   {"ok": true, ...}  or  {"ok": false, "error": {"code": "...", "message": "...", "details": {...}}}
  */
 
-function doGet(e) { return e && e.parameter && e.parameter.action === 'reconnect' ? reconnectPage_(e.parameter) : handle_(e, 'GET'); }
+function doGet(e) {
+  const q = (e && e.parameter) || {};
+  if (q.action === 'reconnect') return reconnectPage_(q);
+  if (isOauthReturn_(q)) return oauthReturn_(q); // a sign-in coming back to the web app (OAUTH_OPEN_REDIRECT)
+  return handle_(e, 'GET');
+}
 function doPost(e) { return handle_(e, 'POST'); }
 
 const ROUTES = {
