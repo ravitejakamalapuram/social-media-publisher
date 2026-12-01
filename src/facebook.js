@@ -148,15 +148,18 @@ const FB_STEPS = {
     if (s.mode === 'video') return 'next';
     // A job saved by an older version may hold a size measured on a file the build has since replaced, or a
     // part of a small file that Meta will never take the rest of: measure again, and start a new Reel.
-    if (!s.offset || (s.offset < s.size && s.size <= FB_WHOLE_BYTES)) {
+    if (!s.offset || s.offset < s.size) {
       if (s.offset) { delete s.reelId; delete s.uploadUrl; }
       delete s.size;
     }
     if (!s.reelId) FB_STEPS.start(p, s, ctx, c);  // a refused whole upload starts again with a new Reel
     metaFileSize_(p, s);
-    // Reels uploads refuse a part of the file ("Partial request (did not match length of file)"), so a file that
-    // fits in one fetch goes in one request; only a larger one is sent in parts.
-    if (s.offset === 0 && s.size <= FB_WHOLE_BYTES) {
+    // Reels uploads refuse a part of the file ("Partial request (did not match length of file)", seen on every try
+    // of an 81 MB Anaadi episode, 1 Dec 2026), so a Reel goes in one request, and one too big for that fails at once.
+    if (s.size > FB_WHOLE_BYTES) {
+      throw new ApiError('invalid', `The video is ${Math.round(s.size / 1048576)} MB; Facebook takes a Reel only in one request, up to ${Math.round(FB_WHOLE_BYTES / 1048576)} MB. Send a smaller copy.`);
+    }
+    if (s.offset === 0) {
       try {
         metaUpload_(s.uploadUrl, c.token, driveRangeBlob_(p.video.driveFileId, 0, s.size - 1), 0, s.size);
       } catch (e) {  // a refused upload may hold a part already; the retry starts a new Reel instead
@@ -169,7 +172,7 @@ const FB_STEPS = {
       ctx.save();
       return 'next';
     }
-    return metaSendFile_(p, s, ctx, s.uploadUrl, c.token);
+    return 'next';
   },
 
   finish(p, s, ctx, c) {

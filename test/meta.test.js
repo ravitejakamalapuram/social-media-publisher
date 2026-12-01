@@ -143,6 +143,17 @@ test('facebook: a retried job with a stale size or a part from an older version 
   assert.deepEqual(t.google.meta.uploads.r2.got, t.google.files.vid.bytes);
 });
 
+test('facebook: a Reel too big for one request fails at once with the reason, sending no part', () => {
+  const t = setup();
+  t.run('FB_WHOLE_BYTES = 4');
+  const q = t.call('POST', { action: 'publish', token: t.admin, platform: 'facebook', video: { driveFileId: 'vid' }, description: 'Tides' });
+  runAll(t);
+  const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
+  assert.equal(job.status, 'failed', JSON.stringify(job));
+  assert.match(job.error, /upload step: .*one request/);
+  assert.deepEqual(t.google.meta.uploads.r1.got, []);
+});
+
 test('facebook: thumbnail becomes the Reel cover; a refusal is a warning and the Reel still posts', () => {
   const t = setup();
   t.google.files.img = { name: 'a.jpg', mime: 'image/jpeg', bytes: [1, 2, 3] };
