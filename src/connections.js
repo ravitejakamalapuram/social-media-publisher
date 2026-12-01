@@ -155,3 +155,67 @@ function sameText_(a, b) {
 function htmlEscape_(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// ---------- open sign-in return ----------
+// By default a sign-in returns to the script's /usercallback, which Google only accepts in a browser signed in to the
+// script owner's Google account. When the Script Property OAUTH_OPEN_REDIRECT lists a kind (youtube, meta, threads),
+// that kind's reconnects (a sign-in that must pick an account already known) return to this web app's own address
+// instead, so they work in any browser profile. The state is then signed with RECONNECT_KEY, runs out after 10 minutes
+// and works once. A first connect (no known account to insist on) keeps /usercallback, so a leaked link can't attach
+// someone else's account. The web app address must first be added as a redirect URI in that provider's app settings
+// (see the FAQ).
+
+const OAUTH_CALLBACKS = { youtube: () => youTubeCallback, meta: () => metaCallback, threads: () => threadsCallback };
+
+function oauthOpen_(kind) {
+  return String(props_().getProperty('OAUTH_OPEN_REDIRECT') || '').split(',').map((s) => s.trim()).includes(kind);
+}
+
+/** Whether this sign-in returns to the web app: only reconnects (with an id to insist on) of a listed kind. */
+function oauthUseOpen_(kind, expect) {
+  return !!expect && oauthOpen_(kind);
+}
+
+/** The redirect URI: the web app for an open return, else /usercallback. The exchange must send the same one. */
+function oauthRedirect_(open) {
+  return open ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+}
+
+/** The OAuth state: a signed one-time state for an open return, else an Apps Script state token for /usercallback. */
+function oauthState_(kind, method, args, open) {
+  if (!open) {
+    let t = ScriptApp.newStateToken().withMethod(method);
+    Object.keys(args).forEach((k) => { t = t.withArgument(k, args[k]); });
+    return t.withTimeout(600).createToken();
+  }
+  const id = Utilities.getUuid();
+  CacheService.getScriptCache().put(`oauth:${id}`, '1', 600);
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000, i: id }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return `${body}.${reconnectSig_(`oauth:${body}`)}`;
+}
+
+/** True when a GET is a provider sending the user back with our signed state. */
+function isOauthReturn_(q) {
+  return !!(q && q.state && /^[\w-]+\.[\w-]+$/.test(String(q.state)) && (q.code || q.error));
+}
+
+/** GET ?code=...&state=... from the provider: checks the signed state, then runs that kind's callback. */
+function oauthReturn_(q) {
+  const fail = (text) => HtmlService.createHtmlOutput(`<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto">${htmlEscape_(text)}</div>`).setTitle('Sign-in');
+  const [body, sig] = String(q.state).split('.');
+  if (!sameText_(sig, reconnectSig_(`oauth:${body}`))) return fail('This sign-in link is not valid. Open the reconnect link again.');
+  let s;
+  try { s = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString()); } catch (e) { return fail('This sign-in link is not valid. Open the reconnect link again.'); }
+  if (!(s.u > Date.now())) return fail('This sign-in took longer than 10 minutes. Open the reconnect link again.');
+  if (q.error) return fail(`Sign-in was cancelled (${q.error_description || q.error}). Nothing changed.`);
+  const cb = OAUTH_CALLBACKS[s.k];
+  if (!cb) return fail('This sign-in link is not valid.');
+  const cache = CacheService.getScriptCache();
+  if (!s.i || cache.get(`oauth:${s.i}`) !== '1') return fail('This sign-in was already used. Open the reconnect link again.');
+  cache.remove(`oauth:${s.i}`); // one use only
+  try {
+    return cb()({ parameter: Object.assign({}, s.a, { code: q.code, via: 'open' }) });
+  } catch (err) {
+    return fail(`Sign-in failed, nothing changed: ${err.message}`);
+  }
+}

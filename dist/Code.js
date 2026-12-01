@@ -638,10 +638,11 @@ function connectYouTube(account, expect) {
   if (!p.getProperty('YT_CLIENT_ID') || !p.getProperty('YT_CLIENT_SECRET')) {
     throw new Error('Add the YT_CLIENT_ID and YT_CLIENT_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name)
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('youtube', ex);
+  const state = oauthState_('youtube', 'youTubeCallback', { account: name, expect: ex }, open);
   const q = {
-    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code',
+    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code',
     scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state,
   };
   const url = `https://accounts.google.com/o/oauth2/v2/auth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
@@ -665,22 +666,22 @@ function youTubeCallback(req) {
     method: 'post', muteHttpExceptions: true,
     payload: {
       code: req.parameter.code, client_id: p.getProperty('YT_CLIENT_ID'), client_secret: p.getProperty('YT_CLIENT_SECRET'),
-      redirect_uri: ytRedirectUri_(), grant_type: 'authorization_code',
+      redirect_uri: oauthRedirect_(!!(req.parameter && req.parameter.via === 'open')), grant_type: 'authorization_code',
     },
   });
   const t = JSON.parse(r.getContentText());
-  if (!t.refresh_token) return HtmlService.createHtmlOutput(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`);
+  if (!t.refresh_token) return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`));
   ACCOUNT = accountName_((req.parameter && req.parameter.account) || '');
   const expect = (req.parameter && req.parameter.expect) || '';
   if (expect) { // a reconnect link: only the channel that was connected before
     const got = ((JSON.parse(UrlFetchApp.fetch(`${YT}/channels?part=id&mine=true`, { headers: { Authorization: `Bearer ${t.access_token}` }, muteHttpExceptions: true }).getContentText()).items || [])[0] || {}).id;
-    if (got !== expect) return HtmlService.createHtmlOutput(`That is a different channel (${got || 'none'}), so nothing changed. Open the reconnect link again and pick the channel ${expect}.`);
+    if (got !== expect) return HtmlService.createHtmlOutput(htmlEscape_(`That is a different channel (${got || 'none'}), so nothing changed. Open the reconnect link again and pick the channel ${expect}.`));
   }
   p.setProperty(accountKey_('YT_REFRESH_TOKEN'), t.refresh_token);
   CacheService.getScriptCache().put(accountKey_('YT_ACCESS'), t.access_token, 3000);
   let who = '';
   try { const c = YouTube.whoami(); who = c.title; p.setProperty(accountKey_('YT_CHANNEL_ID'), c.id); } catch (err) { who = `(could not read the channel: ${err.message})`; }
-  return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`);
+  return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`));
 }
 
 function ytRedirectUri_() {
@@ -742,10 +743,10 @@ function connectMeta(account, match, expect) {
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '')
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('meta', ex);
+  const state = oauthState_('meta', 'metaCallback', { account: name, match: typeof match === 'string' ? match : '', expect: ex }, open);
+  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
   const url = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
@@ -785,7 +786,7 @@ function metaCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('META_APP_ID'), client_secret: p.getProperty('META_APP_SECRET') };
-    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
     // A Page token read with a long-lived user token never expires.
     const long = metaGet_('/oauth/access_token', Object.assign({ grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token }, app));
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
@@ -796,7 +797,7 @@ function metaCallback(req) {
     }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
-      return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
+      return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`));
     }
     p.setProperties({ [accountKey_('META_PAGE_ID')]: page.id, [accountKey_('META_PAGE_TOKEN')]: page.access_token });
     const ig = page.instagram_business_account;
@@ -805,9 +806,9 @@ function metaCallback(req) {
     const mainId = p.getProperty('META_PAGE_ID');
     const mainText = ACCOUNT && mainId && !pages.some((x) => x.id === mainId)
       ? ' Warning: the main Page was not ticked, so Meta may stop its posts. Run connectMeta again and tick every Page.' : '';
-    return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`));
   } catch (err) {
-    return HtmlService.createHtmlOutput(`Sign-in failed: ${err.message}`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
   }
 }
 
@@ -1780,9 +1781,10 @@ function connectThreads(account, expect) {
   if (!p.getProperty('THREADS_APP_ID') || !p.getProperty('THREADS_APP_SECRET')) {
     throw new Error('Add the THREADS_APP_ID and THREADS_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('threadsCallback').withArgument('account', name)
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: ytRedirectUri_(), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('threads', ex);
+  const state = oauthState_('threads', 'threadsCallback', { account: name, expect: ex }, open);
+  const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: oauthRedirect_(open), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
   const url = `https://threads.net/oauth/authorize?${metaQuery_(q)}`;
   console.log(`Open this link signed in to the Threads profile${name ? ` for the account "${name}"` : ''} and press Allow (valid 10 minutes):\n${url}`);
   return url;
@@ -1801,7 +1803,7 @@ function threadsCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('THREADS_APP_ID'), client_secret: p.getProperty('THREADS_APP_SECRET') };
-    const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
     const long = threadsFetch_('get', `${THREADS}/access_token`, { grant_type: 'th_exchange_token', client_secret: app.client_secret, access_token: short.access_token });
     // The id from /me comes back as text; short.user_id is a JSON number that can lose digits.
     const me = threadsGet_('/me', { fields: 'id', access_token: long.access_token }).id;
@@ -1810,9 +1812,9 @@ function threadsCallback(req) {
     }
     threadsStore_(long, me);
     const who = Threads.whoami();
-    return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to Threads as @${who.title}. You can close this tab.`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to Threads as @${who.title}. You can close this tab.`));
   } catch (err) {
-    return HtmlService.createHtmlOutput(`Sign-in failed: ${err.message}`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
   }
 }
 
@@ -2072,6 +2074,70 @@ function htmlEscape_(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// ---------- open sign-in return ----------
+// By default a sign-in returns to the script's /usercallback, which Google only accepts in a browser signed in to the
+// script owner's Google account. When the Script Property OAUTH_OPEN_REDIRECT lists a kind (youtube, meta, threads),
+// that kind's reconnects (a sign-in that must pick an account already known) return to this web app's own address
+// instead, so they work in any browser profile. The state is then signed with RECONNECT_KEY, runs out after 10 minutes
+// and works once. A first connect (no known account to insist on) keeps /usercallback, so a leaked link can't attach
+// someone else's account. The web app address must first be added as a redirect URI in that provider's app settings
+// (see the FAQ).
+
+const OAUTH_CALLBACKS = { youtube: () => youTubeCallback, meta: () => metaCallback, threads: () => threadsCallback };
+
+function oauthOpen_(kind) {
+  return String(props_().getProperty('OAUTH_OPEN_REDIRECT') || '').split(',').map((s) => s.trim()).includes(kind);
+}
+
+/** Whether this sign-in returns to the web app: only reconnects (with an id to insist on) of a listed kind. */
+function oauthUseOpen_(kind, expect) {
+  return !!expect && oauthOpen_(kind);
+}
+
+/** The redirect URI: the web app for an open return, else /usercallback. The exchange must send the same one. */
+function oauthRedirect_(open) {
+  return open ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+}
+
+/** The OAuth state: a signed one-time state for an open return, else an Apps Script state token for /usercallback. */
+function oauthState_(kind, method, args, open) {
+  if (!open) {
+    let t = ScriptApp.newStateToken().withMethod(method);
+    Object.keys(args).forEach((k) => { t = t.withArgument(k, args[k]); });
+    return t.withTimeout(600).createToken();
+  }
+  const id = Utilities.getUuid();
+  CacheService.getScriptCache().put(`oauth:${id}`, '1', 600);
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000, i: id }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return `${body}.${reconnectSig_(`oauth:${body}`)}`;
+}
+
+/** True when a GET is a provider sending the user back with our signed state. */
+function isOauthReturn_(q) {
+  return !!(q && q.state && /^[\w-]+\.[\w-]+$/.test(String(q.state)) && (q.code || q.error));
+}
+
+/** GET ?code=...&state=... from the provider: checks the signed state, then runs that kind's callback. */
+function oauthReturn_(q) {
+  const fail = (text) => HtmlService.createHtmlOutput(`<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto">${htmlEscape_(text)}</div>`).setTitle('Sign-in');
+  const [body, sig] = String(q.state).split('.');
+  if (!sameText_(sig, reconnectSig_(`oauth:${body}`))) return fail('This sign-in link is not valid. Open the reconnect link again.');
+  let s;
+  try { s = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString()); } catch (e) { return fail('This sign-in link is not valid. Open the reconnect link again.'); }
+  if (!(s.u > Date.now())) return fail('This sign-in took longer than 10 minutes. Open the reconnect link again.');
+  if (q.error) return fail(`Sign-in was cancelled (${q.error_description || q.error}). Nothing changed.`);
+  const cb = OAUTH_CALLBACKS[s.k];
+  if (!cb) return fail('This sign-in link is not valid.');
+  const cache = CacheService.getScriptCache();
+  if (!s.i || cache.get(`oauth:${s.i}`) !== '1') return fail('This sign-in was already used. Open the reconnect link again.');
+  cache.remove(`oauth:${s.i}`); // one use only
+  try {
+    return cb()({ parameter: Object.assign({}, s.a, { code: q.code, via: 'open' }) });
+  } catch (err) {
+    return fail(`Sign-in failed, nothing changed: ${err.message}`);
+  }
+}
+
 // ---- src/store.js ----
 /**
  * Jobs live in the "Jobs" tab of the Social Media Publisher spreadsheet, one row each, so the owner can read them.
@@ -2257,7 +2323,12 @@ function runJob_(job, started) {
  *   {"ok": true, ...}  or  {"ok": false, "error": {"code": "...", "message": "...", "details": {...}}}
  */
 
-function doGet(e) { return e && e.parameter && e.parameter.action === 'reconnect' ? reconnectPage_(e.parameter) : handle_(e, 'GET'); }
+function doGet(e) {
+  const q = (e && e.parameter) || {};
+  if (q.action === 'reconnect') return reconnectPage_(q);
+  if (isOauthReturn_(q)) return oauthReturn_(q); // a sign-in coming back to the web app (OAUTH_OPEN_REDIRECT)
+  return handle_(e, 'GET');
+}
 function doPost(e) { return handle_(e, 'POST'); }
 
 const ROUTES = {

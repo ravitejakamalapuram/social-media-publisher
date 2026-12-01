@@ -33,10 +33,10 @@ function connectMeta(account, match, expect) {
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '')
-    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('meta', ex);
+  const state = oauthState_('meta', 'metaCallback', { account: name, match: typeof match === 'string' ? match : '', expect: ex }, open);
+  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
   const url = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
@@ -76,7 +76,7 @@ function metaCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('META_APP_ID'), client_secret: p.getProperty('META_APP_SECRET') };
-    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
     // A Page token read with a long-lived user token never expires.
     const long = metaGet_('/oauth/access_token', Object.assign({ grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token }, app));
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
@@ -87,7 +87,7 @@ function metaCallback(req) {
     }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
-      return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
+      return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`));
     }
     p.setProperties({ [accountKey_('META_PAGE_ID')]: page.id, [accountKey_('META_PAGE_TOKEN')]: page.access_token });
     const ig = page.instagram_business_account;
@@ -96,9 +96,9 @@ function metaCallback(req) {
     const mainId = p.getProperty('META_PAGE_ID');
     const mainText = ACCOUNT && mainId && !pages.some((x) => x.id === mainId)
       ? ' Warning: the main Page was not ticked, so Meta may stop its posts. Run connectMeta again and tick every Page.' : '';
-    return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`));
   } catch (err) {
-    return HtmlService.createHtmlOutput(`Sign-in failed: ${err.message}`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
   }
 }
 
