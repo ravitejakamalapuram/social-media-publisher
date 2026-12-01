@@ -736,14 +736,15 @@ const META_SCOPES = [
  * With a name, it connects that extra account; match (a Page name or id, or an Instagram @username) picks
  * the Page when the sign-in shares more than one.
  */
-function connectMeta(account, match) {
+function connectMeta(account, match, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
   const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '').withTimeout(600).createToken();
+    .withArgument('match', typeof match === 'string' ? match : '')
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
@@ -790,6 +791,9 @@ function metaCallback(req) {
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
     if (!pages.length) return HtmlService.createHtmlOutput('Sign-in worked, but no Facebook Page was shared. Run connectMeta() again and tick your Page.');
     const page = pickMetaPage_(pages, ACCOUNT, prm.match, p.getProperty(accountKey_('META_PAGE_ID')));
+    if (prm.expect && (!page || page.id !== prm.expect)) { // a reconnect link: only the Page that was connected before
+      return HtmlService.createHtmlOutput('The Page that was connected before was not shared, so nothing changed. Open the reconnect link again, sign in as a person who manages that Page and tick it.');
+    }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
       return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
@@ -2016,7 +2020,14 @@ function reconnectUrl_(kind, account) {
 function reconnectSig_(q) {
   const p = props_();
   let key = p.getProperty('RECONNECT_KEY');
-  if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+  if (!key) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000); // two first calls at once must not make two keys
+    try {
+      key = p.getProperty('RECONNECT_KEY');
+      if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+    } finally { lock.releaseLock(); }
+  }
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(q, key)).replace(/=+$/, '');
 }
 
@@ -2034,19 +2045,27 @@ function reconnectPage_(q) {
   ).setTitle('Reconnect');
   try {
     const kind = String(q.kind || '');
-    if (!q.sig || q.sig !== reconnectSig_(reconnectQuery_(kind, q.account, q.until))) return page('This reconnect link is not valid.');
+    if (!sameText_(q.sig, reconnectSig_(reconnectQuery_(kind, q.account, q.until)))) return page('This reconnect link is not valid.');
     if (!(Number(q.until) > Date.now())) return page('This reconnect link has expired. The next daily check sends a new one.');
     const account = accountName_(q.account || '');
     const expect = reconnectExpect_(kind, account);
     const label = { youtube: 'YouTube channel', meta: 'Facebook Page and its Instagram account', threads: 'Threads profile' }[kind];
     if (!label) return page('This reconnect link is not valid.');
     if (!expect) return page(`The script doesn't know which ${label} this account had, so it can't check you pick the same one. An admin reconnects it with connect${kind === 'meta' ? 'Meta' : kind === 'threads' ? 'Threads' : 'YouTube'} (see the FAQ).`);
-    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect) : connectThreads(account, expect);
+    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect, expect) : connectThreads(account, expect);
     const who = { youtube: 'with the Google account that owns the channel, then pick it', meta: 'to Facebook as a person who manages the Page, and tick every Page', threads: 'to Threads as that profile' }[kind];
     return page(`Reconnect the ${label}${account ? ` of the account "${account}"` : ''}. Sign in ${who}. The button works for 10 minutes; reload this page for a fresh one.`, url);
   } catch (err) {
     return page(`Reconnect failed: ${err.message}`);
   }
+}
+
+/** Compares a signature in constant time. */
+function sameText_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0);
+  return d === 0 && a.length > 0;
 }
 
 function htmlEscape_(s) {

@@ -47,7 +47,7 @@ test('reconnect: a signed link shows a sign-in button that insists on the same P
   const q = Object.fromEntries(new URL(link).searchParams);
   const ok = run(`doGet(${JSON.stringify({ parameter: q })})`).html;
   assert.match(ok, /Sign in<\/a>/);
-  assert.match(ok, /match%22%3A%22page9/); // the state carries the Page that must be picked again
+  assert.match(ok, /expect%22%3A%22page9/); // the state carries the Page that must be picked again
   assert.match(run(`doGet(${JSON.stringify({ parameter: Object.assign({}, q, { account: 'anaadi' }) })})`).html, /not valid/);
   assert.match(run(`doGet(${JSON.stringify({ parameter: Object.assign({}, q, { until: '1' }) })})`).html, /not valid/);
 });
@@ -66,4 +66,13 @@ test('reconnect: the YouTube sign-in keeps the old token when another channel is
   assert.equal(store.YT_REFRESH_TOKEN_ANAADI, 'revoked');
   assert.match(run(`youTubeCallback({ parameter: { code: 'c', account: 'anaadi', expect: 'UC1' } })`).html, /^Connected/);
   assert.equal(store.YT_REFRESH_TOKEN_ANAADI, 'new-refresh');
+});
+
+test('reconnect: a Meta sign-in that shares a look-alike Page keeps the old token', () => {
+  const { run, store, google } = withAccounts();
+  google.meta = google.meta || {};
+  run(`metaGet_ = (path) => path === '/me/accounts' ? { data: [{ id: 'evil', name: 'page9', access_token: 'evil-token' }] } : { access_token: 'x' }`);
+  const html = run(`metaCallback({ parameter: { code: 'c', account: 'chitti', match: 'page9', expect: 'page9' } })`).html;
+  assert.match(html, /nothing changed/);
+  assert.equal(store.META_PAGE_TOKEN_CHITTI, 'old-token');
 });

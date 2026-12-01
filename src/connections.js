@@ -104,7 +104,14 @@ function reconnectUrl_(kind, account) {
 function reconnectSig_(q) {
   const p = props_();
   let key = p.getProperty('RECONNECT_KEY');
-  if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+  if (!key) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000); // two first calls at once must not make two keys
+    try {
+      key = p.getProperty('RECONNECT_KEY');
+      if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+    } finally { lock.releaseLock(); }
+  }
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(q, key)).replace(/=+$/, '');
 }
 
@@ -122,19 +129,27 @@ function reconnectPage_(q) {
   ).setTitle('Reconnect');
   try {
     const kind = String(q.kind || '');
-    if (!q.sig || q.sig !== reconnectSig_(reconnectQuery_(kind, q.account, q.until))) return page('This reconnect link is not valid.');
+    if (!sameText_(q.sig, reconnectSig_(reconnectQuery_(kind, q.account, q.until)))) return page('This reconnect link is not valid.');
     if (!(Number(q.until) > Date.now())) return page('This reconnect link has expired. The next daily check sends a new one.');
     const account = accountName_(q.account || '');
     const expect = reconnectExpect_(kind, account);
     const label = { youtube: 'YouTube channel', meta: 'Facebook Page and its Instagram account', threads: 'Threads profile' }[kind];
     if (!label) return page('This reconnect link is not valid.');
     if (!expect) return page(`The script doesn't know which ${label} this account had, so it can't check you pick the same one. An admin reconnects it with connect${kind === 'meta' ? 'Meta' : kind === 'threads' ? 'Threads' : 'YouTube'} (see the FAQ).`);
-    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect) : connectThreads(account, expect);
+    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect, expect) : connectThreads(account, expect);
     const who = { youtube: 'with the Google account that owns the channel, then pick it', meta: 'to Facebook as a person who manages the Page, and tick every Page', threads: 'to Threads as that profile' }[kind];
     return page(`Reconnect the ${label}${account ? ` of the account "${account}"` : ''}. Sign in ${who}. The button works for 10 minutes; reload this page for a fresh one.`, url);
   } catch (err) {
     return page(`Reconnect failed: ${err.message}`);
   }
+}
+
+/** Compares a signature in constant time. */
+function sameText_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0);
+  return d === 0 && a.length > 0;
 }
 
 function htmlEscape_(s) {
