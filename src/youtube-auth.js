@@ -35,13 +35,14 @@ const YT_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://ww
   'https://www.googleapis.com/auth/yt-analytics.readonly'];
 
 /** Logs the sign-in link. Open it, pick the channel, press Allow. With a name, it connects that extra account. */
-function connectYouTube(account) {
+function connectYouTube(account, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('YT_CLIENT_ID') || !p.getProperty('YT_CLIENT_SECRET')) {
     throw new Error('Add the YT_CLIENT_ID and YT_CLIENT_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name).withTimeout(600).createToken();
+  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name)
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = {
     client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code',
     scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state,
@@ -73,10 +74,15 @@ function youTubeCallback(req) {
   const t = JSON.parse(r.getContentText());
   if (!t.refresh_token) return HtmlService.createHtmlOutput(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`);
   ACCOUNT = accountName_((req.parameter && req.parameter.account) || '');
+  const expect = (req.parameter && req.parameter.expect) || '';
+  if (expect) { // a reconnect link: only the channel that was connected before
+    const got = ((JSON.parse(UrlFetchApp.fetch(`${YT}/channels?part=id&mine=true`, { headers: { Authorization: `Bearer ${t.access_token}` }, muteHttpExceptions: true }).getContentText()).items || [])[0] || {}).id;
+    if (got !== expect) return HtmlService.createHtmlOutput(`That is a different channel (${got || 'none'}), so nothing changed. Open the reconnect link again and pick the channel ${expect}.`);
+  }
   p.setProperty(accountKey_('YT_REFRESH_TOKEN'), t.refresh_token);
   CacheService.getScriptCache().put(accountKey_('YT_ACCESS'), t.access_token, 3000);
   let who = '';
-  try { who = YouTube.whoami().title; } catch (err) { who = `(could not read the channel: ${err.message})`; }
+  try { const c = YouTube.whoami(); who = c.title; p.setProperty(accountKey_('YT_CHANNEL_ID'), c.id); } catch (err) { who = `(could not read the channel: ${err.message})`; }
   return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`);
 }
 

@@ -632,13 +632,14 @@ const YT_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://ww
   'https://www.googleapis.com/auth/yt-analytics.readonly'];
 
 /** Logs the sign-in link. Open it, pick the channel, press Allow. With a name, it connects that extra account. */
-function connectYouTube(account) {
+function connectYouTube(account, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('YT_CLIENT_ID') || !p.getProperty('YT_CLIENT_SECRET')) {
     throw new Error('Add the YT_CLIENT_ID and YT_CLIENT_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name).withTimeout(600).createToken();
+  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name)
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = {
     client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code',
     scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state,
@@ -670,10 +671,15 @@ function youTubeCallback(req) {
   const t = JSON.parse(r.getContentText());
   if (!t.refresh_token) return HtmlService.createHtmlOutput(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`);
   ACCOUNT = accountName_((req.parameter && req.parameter.account) || '');
+  const expect = (req.parameter && req.parameter.expect) || '';
+  if (expect) { // a reconnect link: only the channel that was connected before
+    const got = ((JSON.parse(UrlFetchApp.fetch(`${YT}/channels?part=id&mine=true`, { headers: { Authorization: `Bearer ${t.access_token}` }, muteHttpExceptions: true }).getContentText()).items || [])[0] || {}).id;
+    if (got !== expect) return HtmlService.createHtmlOutput(`That is a different channel (${got || 'none'}), so nothing changed. Open the reconnect link again and pick the channel ${expect}.`);
+  }
   p.setProperty(accountKey_('YT_REFRESH_TOKEN'), t.refresh_token);
   CacheService.getScriptCache().put(accountKey_('YT_ACCESS'), t.access_token, 3000);
   let who = '';
-  try { who = YouTube.whoami().title; } catch (err) { who = `(could not read the channel: ${err.message})`; }
+  try { const c = YouTube.whoami(); who = c.title; p.setProperty(accountKey_('YT_CHANNEL_ID'), c.id); } catch (err) { who = `(could not read the channel: ${err.message})`; }
   return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`);
 }
 
@@ -730,14 +736,15 @@ const META_SCOPES = [
  * With a name, it connects that extra account; match (a Page name or id, or an Instagram @username) picks
  * the Page when the sign-in shares more than one.
  */
-function connectMeta(account, match) {
+function connectMeta(account, match, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
   const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '').withTimeout(600).createToken();
+    .withArgument('match', typeof match === 'string' ? match : '')
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
@@ -784,6 +791,9 @@ function metaCallback(req) {
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
     if (!pages.length) return HtmlService.createHtmlOutput('Sign-in worked, but no Facebook Page was shared. Run connectMeta() again and tick your Page.');
     const page = pickMetaPage_(pages, ACCOUNT, prm.match, p.getProperty(accountKey_('META_PAGE_ID')));
+    if (prm.expect && (!page || page.id !== prm.expect)) { // a reconnect link: only the Page that was connected before
+      return HtmlService.createHtmlOutput('The Page that was connected before was not shared, so nothing changed. Open the reconnect link again, sign in as a person who manages that Page and tick it.');
+    }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
       return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
@@ -1764,13 +1774,14 @@ function threadsLength_(s) {
 // ---------- sign-in ----------
 
 /** Logs the sign-in link. Open it while signed in to the Threads profile, and press Allow. */
-function connectThreads(account) {
+function connectThreads(account, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('THREADS_APP_ID') || !p.getProperty('THREADS_APP_SECRET')) {
     throw new Error('Add the THREADS_APP_ID and THREADS_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('threadsCallback').withArgument('account', name).withTimeout(600).createToken();
+  const state = ScriptApp.newStateToken().withMethod('threadsCallback').withArgument('account', name)
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: ytRedirectUri_(), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
   const url = `https://threads.net/oauth/authorize?${metaQuery_(q)}`;
   console.log(`Open this link signed in to the Threads profile${name ? ` for the account "${name}"` : ''} and press Allow (valid 10 minutes):\n${url}`);
@@ -1793,7 +1804,11 @@ function threadsCallback(req) {
     const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: ytRedirectUri_(), code: prm.code }, app));
     const long = threadsFetch_('get', `${THREADS}/access_token`, { grant_type: 'th_exchange_token', client_secret: app.client_secret, access_token: short.access_token });
     // The id from /me comes back as text; short.user_id is a JSON number that can lose digits.
-    threadsStore_(long, threadsGet_('/me', { fields: 'id', access_token: long.access_token }).id);
+    const me = threadsGet_('/me', { fields: 'id', access_token: long.access_token }).id;
+    if (prm.expect && me !== prm.expect) { // a reconnect link: only the profile that was connected before
+      return HtmlService.createHtmlOutput('That is a different Threads profile, so nothing changed. Sign in to Threads as the profile that was connected before and open the reconnect link again.');
+    }
+    threadsStore_(long, me);
     const who = Threads.whoami();
     return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to Threads as @${who.title}. You can close this tab.`);
   } catch (err) {
@@ -1897,6 +1912,165 @@ const THREADS_STEPS = {
     return 'next';
   },
 };
+
+// ---- src/connections.js ----
+/**
+ * Connection health: is each connected account still signed in, and when does its sign-in run out?
+ *
+ * connections checks every connected account with one or two small reads (nothing is posted). Each row has a
+ * reconnectUrl: a signed link, valid RECONNECT_DAYS, that opens a page with one button starting that account's
+ * sign-in. A reconnect only accepts the channel, Page or profile that was connected before, so a link that leaks
+ * can't move the account to someone else's, and the owner can't pick the wrong one by mistake.
+ */
+const RECONNECT_DAYS = 30;
+const WARN_DAYS = 14;
+const CONN_DAY_MS = 24 * 3600 * 1000;
+
+/** Each sign-in kind: its token property, and whether the main account counts with no token (YouTube's own sign-in). */
+const CONNECTION_KINDS = [
+  { kind: 'youtube', key: 'YT_REFRESH_TOKEN', main: true },
+  { kind: 'meta', key: 'META_PAGE_TOKEN' },
+  { kind: 'threads', key: 'THREADS_TOKEN' },
+];
+
+function connections_() {
+  const keys = props_().getKeys();
+  const rows = [];
+  CONNECTION_KINDS.forEach((k) => connectedAccounts_(keys, k.key, k.main).forEach((a) => rows.push(...checkConnection_(k.kind, a))));
+  return { connections: rows, checkedAt: new Date().toISOString() };
+}
+
+/** Account names with a sign-in: '' for the main one, then each extra account (META_PAGE_TOKEN_CHITTI is "chitti"). */
+function connectedAccounts_(keys, key, main) {
+  const out = main || keys.includes(key) ? [''] : [];
+  keys.filter((k) => k.startsWith(`${key}_`)).forEach((k) => out.push(k.slice(key.length + 1).toLowerCase().replace(/_/g, '-')));
+  return out;
+}
+
+function checkConnection_(kind, account) {
+  const before = ACCOUNT;
+  ACCOUNT = account;
+  try {
+    return CONNECTION_CHECKS[kind]().map((r) => connectionRow_(kind, account, r));
+  } catch (err) {
+    // Meta's rate limits and outages say nothing about the sign-in: "unknown", not "broken".
+    const status = err.details && err.details.retry ? 'unknown' : 'broken';
+    return (kind === 'meta' ? ['facebook', 'instagram'] : [kind]).map((platform) => connectionRow_(kind, account, { platform, status, error: err.message }));
+  } finally {
+    ACCOUNT = before;
+  }
+}
+
+function connectionRow_(kind, account, r) {
+  const soon = r.expiresAt && Date.parse(r.expiresAt) - Date.now() < WARN_DAYS * CONN_DAY_MS;
+  return {
+    platform: r.platform, account: account || null, status: r.status || (soon ? 'expiring' : 'ok'),
+    title: r.title || null, id: r.id || null, url: r.url || null, expiresAt: r.expiresAt || null,
+    error: r.error || null, note: r.note || null, reconnectUrl: reconnectUrl_(kind, account),
+  };
+}
+
+const CONNECTION_CHECKS = {
+  youtube() {
+    const who = YouTube.whoami(); // refreshes the sign-in first, so a revoked one fails here
+    if (props_().getProperty(accountKey_('YT_CHANNEL_ID')) !== who.id) props_().setProperty(accountKey_('YT_CHANNEL_ID'), who.id); // what a reconnect must pick again
+    return [{ platform: 'youtube', title: who.title, id: who.id, url: who.url }];
+  },
+
+  meta() {
+    const c = metaConfig_(false);
+    const p = props_();
+    const d = metaGet_('/debug_token', { input_token: c.token, access_token: `${p.getProperty('META_APP_ID')}|${p.getProperty('META_APP_SECRET')}` }).data || {};
+    if (!d.is_valid) throw new ApiError('not_connected', `Meta no longer accepts this sign-in${d.error && d.error.message ? `: ${d.error.message}` : ''}`);
+    // A Page token never expires by itself, but Meta stops its data access 90 days after the last sign-in.
+    const ends = [d.expires_at, d.data_access_expires_at].map(Number).filter((x) => x > 0);
+    const expiresAt = ends.length ? new Date(Math.min(...ends) * 1000).toISOString() : null;
+    const missing = META_SCOPES.filter((s) => !(d.scopes || []).includes(s));
+    const note = missing.length ? `Missing permissions: ${missing.join(', ')}. Reconnect and accept them.` : null;
+    const one = (platform, fn) => {
+      try { return Object.assign({ platform, expiresAt, note }, fn()); } catch (err) { return { platform, status: err.details && err.details.retry ? 'unknown' : 'broken', error: err.message }; }
+    };
+    return [
+      one('facebook', () => Facebook.whoami()),
+      one('instagram', () => {
+        if (!c.igId) throw new ApiError('not_connected', 'No Instagram professional account is linked to this Page');
+        return Instagram.whoami();
+      }),
+    ];
+  },
+
+  threads() {
+    const who = Threads.whoami(); // renews a sign-in with under 50 days left
+    return [{ platform: 'threads', title: who.title, id: who.id, url: who.url, expiresAt: who.tokenExpiresAt }];
+  },
+};
+
+// ---------- reconnect links ----------
+
+function reconnectQuery_(kind, account, until) {
+  return `kind=${kind}&account=${account || ''}&until=${until}`;
+}
+
+function reconnectUrl_(kind, account) {
+  const q = reconnectQuery_(kind, account, Date.now() + RECONNECT_DAYS * CONN_DAY_MS);
+  return `${ScriptApp.getService().getUrl()}?action=reconnect&${q}&sig=${reconnectSig_(q)}`;
+}
+
+/** HMAC of the link's query with a key only this script knows (made on first use, kept in RECONNECT_KEY). */
+function reconnectSig_(q) {
+  const p = props_();
+  let key = p.getProperty('RECONNECT_KEY');
+  if (!key) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000); // two first calls at once must not make two keys
+    try {
+      key = p.getProperty('RECONNECT_KEY');
+      if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+    } finally { lock.releaseLock(); }
+  }
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(q, key)).replace(/=+$/, '');
+}
+
+/** The id a reconnect must sign in as again, or '' when the script never saw one. */
+function reconnectExpect_(kind, account) {
+  const key = { youtube: 'YT_CHANNEL_ID', meta: 'META_PAGE_ID', threads: 'THREADS_USER_ID' }[kind];
+  return props_().getProperty(accountKey_(key, account)) || '';
+}
+
+/** GET ?action=reconnect: checks the signed link and shows one button that starts the sign-in. */
+function reconnectPage_(q) {
+  const page = (text, url) => HtmlService.createHtmlOutput(
+    `<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto;line-height:1.5"><p>${htmlEscape_(text)}</p>${url
+      ? `<p><a href="${htmlEscape_(url)}" target="_top" style="display:inline-block;padding:12px 20px;background:#1a73e8;color:#fff;border-radius:8px;text-decoration:none">Sign in</a></p>` : ''}</div>`,
+  ).setTitle('Reconnect');
+  try {
+    const kind = String(q.kind || '');
+    if (!sameText_(q.sig, reconnectSig_(reconnectQuery_(kind, q.account, q.until)))) return page('This reconnect link is not valid.');
+    if (!(Number(q.until) > Date.now())) return page('This reconnect link has expired. The next daily check sends a new one.');
+    const account = accountName_(q.account || '');
+    const expect = reconnectExpect_(kind, account);
+    const label = { youtube: 'YouTube channel', meta: 'Facebook Page and its Instagram account', threads: 'Threads profile' }[kind];
+    if (!label) return page('This reconnect link is not valid.');
+    if (!expect) return page(`The script doesn't know which ${label} this account had, so it can't check you pick the same one. An admin reconnects it with connect${kind === 'meta' ? 'Meta' : kind === 'threads' ? 'Threads' : 'YouTube'} (see the FAQ).`);
+    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect, expect) : connectThreads(account, expect);
+    const who = { youtube: 'with the Google account that owns the channel, then pick it', meta: 'to Facebook as a person who manages the Page, and tick every Page', threads: 'to Threads as that profile' }[kind];
+    return page(`Reconnect the ${label}${account ? ` of the account "${account}"` : ''}. Sign in ${who}. The button works for 10 minutes; reload this page for a fresh one.`, url);
+  } catch (err) {
+    return page(`Reconnect failed: ${err.message}`);
+  }
+}
+
+/** Compares a signature in constant time. */
+function sameText_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0);
+  return d === 0 && a.length > 0;
+}
+
+function htmlEscape_(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 // ---- src/store.js ----
 /**
@@ -2083,7 +2257,7 @@ function runJob_(job, started) {
  *   {"ok": true, ...}  or  {"ok": false, "error": {"code": "...", "message": "...", "details": {...}}}
  */
 
-function doGet(e) { return handle_(e, 'GET'); }
+function doGet(e) { return e && e.parameter && e.parameter.action === 'reconnect' ? reconnectPage_(e.parameter) : handle_(e, 'GET'); }
 function doPost(e) { return handle_(e, 'POST'); }
 
 const ROUTES = {
@@ -2091,6 +2265,7 @@ const ROUTES = {
   platforms: { fn: platformsInfo_ },
   video: { fn: videoInfo_ },
   channel: { fn: (req) => adapterFor_(req.platform || 'youtube').whoami() },
+  connections: { fn: () => connections_() },
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },

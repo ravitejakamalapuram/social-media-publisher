@@ -46,6 +46,9 @@ function fakeGoogle() {
       if (f.skip > 0) { f.skip--; continue; }
       if (f.times > 0) { f.times--; return err(f.code, f.reason); }
     }
+    if (u.host === 'oauth2.googleapis.com') {
+      return p.payload.refresh_token === 'revoked' ? res(400, { error: 'invalid_grant' }) : res(200, Object.assign({ access_token: 'yt-access', expires_in: 3600 }, p.payload.code ? { refresh_token: 'new-refresh' } : {}));
+    }
     const fileId = u.pathname.split('/files/')[1];
     if (u.host === 'www.googleapis.com' && fileId) {
       const f = g.files[decodeURIComponent(fileId)];
@@ -184,6 +187,11 @@ function fakeMeta(g, u, m, p) {
     return res(200, { success: true });
   }
   const q = m === 'get' ? Object.fromEntries(u.searchParams) : Object.fromEntries(new URLSearchParams(p.payload));
+  if (parts[0] === 'debug_token') {
+    const ok = q.input_token === 'page-token' && !meta.revoked;
+    return res(200, { data: ok ? { is_valid: true, expires_at: 0, data_access_expires_at: meta.dataUntil || 0, scopes: meta.scopes || [] }
+      : { is_valid: false, error: { code: 190, subcode: 460, message: 'The session has been invalidated because the user changed their password' } } });
+  }
   if (q.access_token !== 'page-token') return res(400, { error: { code: 190, message: 'Invalid OAuth access token' } });
   if (parts[1] === 'media' && m === 'post') {
     const id = `c${Object.keys(meta.uploads).length + 1}`;
@@ -251,21 +259,30 @@ function load() {
   const google = fakeGoogle();
   const ctx = vm.createContext({
     console: { log() {}, error() {} },
-    ScriptApp: { getOAuthToken: () => 'oauth' },
+    ScriptApp: {
+      getOAuthToken: () => 'oauth',
+      getScriptId: () => 'script1',
+      getService: () => ({ getUrl: () => 'https://script.example/exec' }),
+      newStateToken: () => { const a = {}; const b = { withMethod: () => b, withArgument: (k, v) => { a[k] = v; return b; }, withTimeout: () => b, createToken: () => `state:${JSON.stringify(a)}` }; return b; },
+    },
+    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
+    HtmlService: { createHtmlOutput: (s) => ({ html: s, setTitle() { return this; } }) },
     UrlFetchApp: { fetch: google.fetch },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, getKeys: () => Object.keys(store), setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => ({ body: s }) }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'utf8' },
       computeDigest: (alg, s) => [...crypto.createHash('sha256').update(s, 'utf8').digest()].map((b) => (b > 127 ? b - 256 : b)),
       getUuid: () => crypto.randomUUID(),
+      computeHmacSha256Signature: (v, k) => [...crypto.createHmac('sha256', k).update(v, 'utf8').digest()].map((b) => (b > 127 ? b - 256 : b)),
+      base64EncodeWebSafe: (bytes) => Buffer.from(bytes.map((b) => b & 255)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
       sleep: () => {},
       newBlob: (data, mime, name) => ({ getBytes: () => (typeof data === 'string' ? [...Buffer.from(data, 'utf8')] : data), mime, name }),
     },
   });
-  for (const f of ['core', 'google', 'youtube', 'youtube-auth', 'meta', 'instagram', 'facebook', 'linkedin', 'threads', 'store', 'worker', 'deploy', 'api']) {
+  for (const f of ['core', 'google', 'youtube', 'youtube-auth', 'meta', 'instagram', 'facebook', 'linkedin', 'threads', 'connections', 'store', 'worker', 'deploy', 'api']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', `${f}.js`), 'utf8'), ctx, { filename: `${f}.js` });
   }
   vm.runInContext('WAIT_MS = 0', ctx); // a waiting job is due again at once, so tests don't sit out the wait

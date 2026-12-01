@@ -6,7 +6,7 @@
  *   {"ok": true, ...}  or  {"ok": false, "error": {"code": "...", "message": "...", "details": {...}}}
  */
 
-function doGet(e) { return handle_(e, 'GET'); }
+function doGet(e) { return e && e.parameter && e.parameter.action === 'reconnect' ? reconnectPage_(e.parameter) : handle_(e, 'GET'); }
 function doPost(e) { return handle_(e, 'POST'); }
 
 const ROUTES = {
@@ -14,6 +14,7 @@ const ROUTES = {
   platforms: { fn: platformsInfo_ },
   video: { fn: videoInfo_ },
   channel: { fn: (req) => adapterFor_(req.platform || 'youtube').whoami() },
+  connections: { fn: () => connections_() },
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },

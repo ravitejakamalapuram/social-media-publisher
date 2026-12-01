@@ -27,14 +27,15 @@ const META_SCOPES = [
  * With a name, it connects that extra account; match (a Page name or id, or an Instagram @username) picks
  * the Page when the sign-in shares more than one.
  */
-function connectMeta(account, match) {
+function connectMeta(account, match, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
   const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '').withTimeout(600).createToken();
+    .withArgument('match', typeof match === 'string' ? match : '')
+    .withArgument('expect', typeof expect === 'string' ? expect : '').withTimeout(600).createToken();
   const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
@@ -81,6 +82,9 @@ function metaCallback(req) {
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
     if (!pages.length) return HtmlService.createHtmlOutput('Sign-in worked, but no Facebook Page was shared. Run connectMeta() again and tick your Page.');
     const page = pickMetaPage_(pages, ACCOUNT, prm.match, p.getProperty(accountKey_('META_PAGE_ID')));
+    if (prm.expect && (!page || page.id !== prm.expect)) { // a reconnect link: only the Page that was connected before
+      return HtmlService.createHtmlOutput('The Page that was connected before was not shared, so nothing changed. Open the reconnect link again, sign in as a person who manages that Page and tick it.');
+    }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
       return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
