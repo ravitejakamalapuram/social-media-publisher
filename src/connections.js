@@ -159,9 +159,11 @@ function htmlEscape_(s) {
 // ---------- open sign-in return ----------
 // By default a sign-in returns to the script's /usercallback, which Google only accepts in a browser signed in to the
 // script owner's Google account. When the Script Property OAUTH_OPEN_REDIRECT lists a kind (youtube, meta, threads),
-// that kind returns to this web app's own address instead, so the sign-in works in any browser profile. The state is
-// then signed with RECONNECT_KEY and runs out after 10 minutes. The web app address must first be added as a redirect
-// URI in that provider's app settings (see the FAQ).
+// that kind's reconnects (a sign-in that must pick an account already known) return to this web app's own address
+// instead, so they work in any browser profile. The state is then signed with RECONNECT_KEY, runs out after 10 minutes
+// and works once. A first connect (no known account to insist on) keeps /usercallback, so a leaked link can't attach
+// someone else's account. The web app address must first be added as a redirect URI in that provider's app settings
+// (see the FAQ).
 
 const OAUTH_CALLBACKS = { youtube: () => youTubeCallback, meta: () => metaCallback, threads: () => threadsCallback };
 
@@ -169,18 +171,26 @@ function oauthOpen_(kind) {
   return String(props_().getProperty('OAUTH_OPEN_REDIRECT') || '').split(',').map((s) => s.trim()).includes(kind);
 }
 
-function oauthRedirect_(kind) {
-  return oauthOpen_(kind) ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+/** Whether this sign-in returns to the web app: only reconnects (with an id to insist on) of a listed kind. */
+function oauthUseOpen_(kind, expect) {
+  return !!expect && oauthOpen_(kind);
 }
 
-/** The OAuth state: a signed one for an open return, else an Apps Script state token for /usercallback. */
-function oauthState_(kind, method, args) {
-  if (!oauthOpen_(kind)) {
+/** The redirect URI: the web app for an open return, else /usercallback. The exchange must send the same one. */
+function oauthRedirect_(open) {
+  return open ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+}
+
+/** The OAuth state: a signed one-time state for an open return, else an Apps Script state token for /usercallback. */
+function oauthState_(kind, method, args, open) {
+  if (!open) {
     let t = ScriptApp.newStateToken().withMethod(method);
     Object.keys(args).forEach((k) => { t = t.withArgument(k, args[k]); });
     return t.withTimeout(600).createToken();
   }
-  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000 }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  const id = Utilities.getUuid();
+  CacheService.getScriptCache().put(`oauth:${id}`, '1', 600);
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000, i: id }), Utilities.Charset.UTF_8).replace(/=+$/, '');
   return `${body}.${reconnectSig_(`oauth:${body}`)}`;
 }
 
@@ -200,5 +210,12 @@ function oauthReturn_(q) {
   if (q.error) return fail(`Sign-in was cancelled (${q.error_description || q.error}). Nothing changed.`);
   const cb = OAUTH_CALLBACKS[s.k];
   if (!cb) return fail('This sign-in link is not valid.');
-  return cb()({ parameter: Object.assign({}, s.a, { code: q.code }) });
+  const cache = CacheService.getScriptCache();
+  if (!s.i || cache.get(`oauth:${s.i}`) !== '1') return fail('This sign-in was already used. Open the reconnect link again.');
+  cache.remove(`oauth:${s.i}`); // one use only
+  try {
+    return cb()({ parameter: Object.assign({}, s.a, { code: q.code, via: 'open' }) });
+  } catch (err) {
+    return fail(`Sign-in failed, nothing changed: ${err.message}`);
+  }
 }

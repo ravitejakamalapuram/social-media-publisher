@@ -89,17 +89,23 @@ test('open sign-in return: with OAUTH_OPEN_REDIRECT the provider returns to the 
   // the provider sends the user back: the state's account and expect reach the callback, which insists on the same channel
   assert.match(run(`doGet(${JSON.stringify({ parameter: { code: 'c', state } })})`).html, /different channel \(UC1\)/);
   assert.equal(store.YT_REFRESH_TOKEN_ANAADI, 'revoked');
+  // a state works once
+  assert.match(run(`doGet(${JSON.stringify({ parameter: { code: 'c', state } })})`).html, /already used/);
+  // a first connect (nothing to insist on) keeps /usercallback, so a leaked link can't attach another account
+  assert.match(new URL(run(`connectYouTube('anaadi', '')`)).searchParams.get('redirect_uri'), /usercallback$/);
   // a changed state, a cancelled sign-in and an expired one change nothing
   const [body, sig] = state.split('.');
   assert.match(run(`doGet(${JSON.stringify({ parameter: { code: 'c', state: `${body}x.${sig}` } })})`).html, /not valid/);
-  assert.match(run(`doGet(${JSON.stringify({ parameter: { error: 'access_denied', state } })})`).html, /cancelled/);
+  const fresh = () => new URL(run(`connectYouTube('anaadi', 'UC9')`)).searchParams.get('state');
+  assert.match(run(`doGet(${JSON.stringify({ parameter: { error: 'access_denied', state: fresh() } })})`).html, /cancelled/);
+  const late = fresh();
   run('Date.now = () => 9e15');
-  assert.match(run(`doGet(${JSON.stringify({ parameter: { code: 'c', state } })})`).html, /longer than 10 minutes/);
+  assert.match(run(`doGet(${JSON.stringify({ parameter: { code: 'c', state: late } })})`).html, /longer than 10 minutes/);
 });
 
 test('open sign-in return: kinds not listed keep the /usercallback state token', () => {
   const { run, store } = withAccounts();
   Object.assign(store, { OAUTH_OPEN_REDIRECT: 'meta', THREADS_APP_ID: 't', THREADS_APP_SECRET: 's' });
-  const url = new URL(run(`connectThreads('', '')`));
+  const url = new URL(run(`connectThreads('', 'someone')`));
   assert.match(url.searchParams.get('redirect_uri'), /usercallback$/);
 });

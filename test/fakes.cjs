@@ -256,6 +256,7 @@ function fakeMeta(g, u, m, p) {
 
 function load() {
   const store = {};
+  const cache = new Map();
   const google = fakeGoogle();
   const ctx = vm.createContext({
     console: { log() {}, error() {} },
@@ -265,7 +266,7 @@ function load() {
       getService: () => ({ getUrl: () => 'https://script.example/exec' }),
       newStateToken: () => { const a = {}; const b = { withMethod: () => b, withArgument: (k, v) => { a[k] = v; return b; }, withTimeout: () => b, createToken: () => `state:${JSON.stringify(a)}` }; return b; },
     },
-    CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) && !String(k).includes('ACCESS') ? cache.get(k) : null), put: (k, v) => { cache.set(k, v); }, remove: (k) => { cache.delete(k); } }) },
     HtmlService: { createHtmlOutput: (s) => ({ html: s, setTitle() { return this; } }) },
     UrlFetchApp: { fetch: google.fetch },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, getKeys: () => Object.keys(store), setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
