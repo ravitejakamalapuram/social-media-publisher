@@ -66,7 +66,7 @@ The HTTP status is always 200. Look at the body: `{"ok": true, ...}` or `{"ok": 
 | `retry` | Puts a failed job back in the queue. It carries on from the step that failed. |
 | `cancel` | Cancels a job that hasn't uploaded its video yet. |
 | `stats` | Followers and the newest posts' numbers for one platform. See "How do I read followers, likes and views?" |
-| `comments`, `reply` | Read the newest comments and answer one. See "How do I read and reply to comments?" |
+| `comments`, `reply`, `deleteReply` | Read the newest comments, answer one, or delete the account's own reply. See "How do I read and reply to comments?" |
 | `connectYouTube` | Returns a sign-in link for an extra YouTube channel, by `account` name (admin). |
 | `connectMeta` | Returns a sign-in link for an extra Facebook Page and its Instagram account, by `account` name (admin). |
 | `connectThreads` | Returns a Threads sign-in link, optionally for an extra profile by `account` name (admin). |
@@ -196,6 +196,8 @@ The script keeps a Page token that doesn't expire. `channel` with `platform` `in
 
 To answer one, POST `{"action":"reply","platform":"youtube","commentId":"<id>","text":"..."}` (any of the three platforms). Sending the same text to the same comment again returns the first reply (`"existing": true`) instead of posting twice, so a retry is safe.
 
+To take back a reply the account posted, POST `{"action":"deleteReply","platform":"instagram","replyId":"<id>"}` (or `facebook`). It deletes only the account's own replies; anyone else's comment gets `forbidden`. A reply that is already gone returns `"gone": true`, so a retry is safe.
+
 YouTube uses the `youtube.force-ssl` permission the channel already granted. Instagram needs `instagram_manage_comments`, and Facebook needs `pages_read_user_content` and `pages_manage_engagement`. Add them to the Meta app's Login for Business configuration, then run `connectMeta` again and accept. Until then these calls fail with a permissions error from Meta.
 
 ### Does the Meta app need App Review?
@@ -264,7 +266,7 @@ Yes, the same way as YouTube. The first Page (with its Instagram account) is the
 1. POST `{"action":"connectMeta","token":"<admin token>","account":"second","match":"@second_insta"}`. It returns a `url`, valid for 10 minutes. `match` is the Page's name or id, or its Instagram @username; it picks the Page when the sign-in shares more than one, and an extra account never guesses without it.
    Without an admin token: in the editor, add the Script Properties `META_CONNECT_ACCOUNT` (the name) and `META_CONNECT_MATCH` (the @username, or the Page name or id), run `connectMetaAccount` and take the link from the log.
 2. Open the link signed in to Facebook as the app's admin. Tick every Page the script posts to, the main one too, so its access stays, and press Continue.
-3. Add `"account":"second"` to any Instagram or Facebook call: `publish`, `channel`, `stats`, `comments`, `reply`.
+3. Add `"account":"second"` to any Instagram or Facebook call: `publish`, `channel`, `stats`, `comments`, `reply`, `deleteReply`.
 Leave `account` out and the call uses the main Page, as before. A publish to an account that is not connected fails at once with `not_connected`. Each Instagram account has its own 50 posts a day.
 
 ### How do I know every account is still connected?

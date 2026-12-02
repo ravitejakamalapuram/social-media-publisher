@@ -23,6 +23,7 @@ const ROUTES = {
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },
+  deleteReply: { write: true, fn: deleteReply_ },
   publish: { write: true, fn: publish_ },
   connectYouTube: { write: true, admin: true, fn: (req) => ({ url: connectYouTube(req.account || ''), account: req.account || null }) },
   connectMeta: { write: true, admin: true, fn: (req) => ({ url: connectMeta(req.account || '', req.match || ''), account: req.account || null }) },
@@ -153,6 +154,16 @@ function reply_(req) {
   const text = optText_(req.text, 'text', 10000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
   return Object.assign({ platform: name }, a.reply(commentId, text));
+}
+
+/** Deletes a reply the account itself posted (Instagram, Facebook); never someone else's comment. */
+function deleteReply_(req) {
+  const name = String(req.platform || '');
+  const a = adapterFor_(name);
+  if (typeof a.deleteReply !== 'function') throw new ApiError('invalid', `${name} cannot delete replies yet`);
+  const replyId = optText_(req.replyId, 'replyId', 200);
+  if (!replyId) throw new ApiError('invalid', 'Send replyId');
+  return Object.assign({ platform: name }, a.deleteReply(replyId));
 }
 
 function platformsInfo_() {

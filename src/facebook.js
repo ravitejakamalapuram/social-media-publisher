@@ -92,6 +92,20 @@ const Facebook = {
     return { reply: { id: r.id, commentId, text, existing: !!mine } };
   },
 
+  /** Deletes one of the Page's own replies. */
+  deleteReply(replyId) {
+    const c = metaConfig_(false);
+    const id = encodeURIComponent(replyId);
+    let r;
+    try { r = metaGet_(`/${id}`, { fields: 'from', access_token: c.token }); } catch (e) {
+      if (/does not exist/i.test(e.message)) return { deleted: replyId, gone: true }; // already deleted: a retry is safe
+      throw e;
+    }
+    if (!r.from || r.from.id !== c.pageId) throw new ApiError('forbidden', 'Only the Page\'s own replies can be deleted.');
+    metaPost_(`/${id}`, { method: 'delete', access_token: c.token });
+    return { deleted: replyId };
+  },
+
   whoami() {
     const c = metaConfig_(false);
     const r = metaGet_(`/${c.pageId}`, { fields: 'name,link', access_token: c.token });

@@ -1038,6 +1038,21 @@ const Instagram = {
     return { reply: { id: r.id, commentId, text, existing: !!mine } };
   },
 
+  /** Deletes one of the account's own replies. */
+  deleteReply(replyId) {
+    const c = metaConfig_(true);
+    const me = metaGet_(`/${c.igId}`, { fields: 'username', access_token: c.token }).username;
+    const id = encodeURIComponent(replyId);
+    let r;
+    try { r = metaGet_(`/${id}`, { fields: 'username', access_token: c.token }); } catch (e) {
+      if (/does not exist/i.test(e.message)) return { deleted: replyId, gone: true }; // already deleted: a retry is safe
+      throw e;
+    }
+    if (r.username !== me) throw new ApiError('forbidden', 'Only the account\'s own replies can be deleted.');
+    metaPost_(`/${id}`, { method: 'delete', access_token: c.token });
+    return { deleted: replyId };
+  },
+
   whoami() {
     const c = metaConfig_(true);
     const r = metaGet_(`/${c.igId}`, { fields: 'username,name', access_token: c.token });
@@ -1325,6 +1340,20 @@ const Facebook = {
       .find((x) => x.from && x.from.id === c.pageId && x.message === text);
     const r = mine || metaPost_(`/${id}/comments`, { message: text, access_token: c.token });
     return { reply: { id: r.id, commentId, text, existing: !!mine } };
+  },
+
+  /** Deletes one of the Page's own replies. */
+  deleteReply(replyId) {
+    const c = metaConfig_(false);
+    const id = encodeURIComponent(replyId);
+    let r;
+    try { r = metaGet_(`/${id}`, { fields: 'from', access_token: c.token }); } catch (e) {
+      if (/does not exist/i.test(e.message)) return { deleted: replyId, gone: true }; // already deleted: a retry is safe
+      throw e;
+    }
+    if (!r.from || r.from.id !== c.pageId) throw new ApiError('forbidden', 'Only the Page\'s own replies can be deleted.');
+    metaPost_(`/${id}`, { method: 'delete', access_token: c.token });
+    return { deleted: replyId };
   },
 
   whoami() {
@@ -2342,6 +2371,7 @@ const ROUTES = {
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },
+  deleteReply: { write: true, fn: deleteReply_ },
   publish: { write: true, fn: publish_ },
   connectYouTube: { write: true, admin: true, fn: (req) => ({ url: connectYouTube(req.account || ''), account: req.account || null }) },
   connectMeta: { write: true, admin: true, fn: (req) => ({ url: connectMeta(req.account || '', req.match || ''), account: req.account || null }) },
@@ -2472,6 +2502,16 @@ function reply_(req) {
   const text = optText_(req.text, 'text', 10000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
   return Object.assign({ platform: name }, a.reply(commentId, text));
+}
+
+/** Deletes a reply the account itself posted (Instagram, Facebook); never someone else's comment. */
+function deleteReply_(req) {
+  const name = String(req.platform || '');
+  const a = adapterFor_(name);
+  if (typeof a.deleteReply !== 'function') throw new ApiError('invalid', `${name} cannot delete replies yet`);
+  const replyId = optText_(req.replyId, 'replyId', 200);
+  if (!replyId) throw new ApiError('invalid', 'Send replyId');
+  return Object.assign({ platform: name }, a.deleteReply(replyId));
 }
 
 function platformsInfo_() {
