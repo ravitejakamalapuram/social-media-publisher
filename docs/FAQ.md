@@ -64,7 +64,7 @@ The HTTP status is always 200. Look at the body: `{"ok": true, ...}` or `{"ok": 
 | `retry` | Puts a failed job back in the queue. It carries on from the step that failed. |
 | `cancel` | Cancels a job that hasn't uploaded its video yet. |
 | `stats` | Followers and the newest posts' numbers for one platform. See "How do I read followers, likes and views?" |
-| `comments`, `reply` | Read the newest comments and answer one. See "How do I read and reply to comments?" |
+| `comments`, `reply`, `deleteReply` | Read the newest comments, answer one, or delete the account's own reply. See "How do I read and reply to comments?" |
 | `connectYouTube` | Returns a sign-in link for an extra YouTube channel, by `account` name (admin). |
 | `connectMeta` | Returns a sign-in link for an extra Facebook Page and its Instagram account, by `account` name (admin). |
 | `run` | Works the queue now instead of waiting for the trigger (admin). |
@@ -186,6 +186,8 @@ The script keeps a Page token that doesn't expire. `channel` with `platform` `in
 
 To answer one, POST `{"action":"reply","platform":"youtube","commentId":"<id>","text":"..."}` (any of the three platforms). Sending the same text to the same comment again returns the first reply (`"existing": true`) instead of posting twice, so a retry is safe.
 
+To take back a reply the account posted, POST `{"action":"deleteReply","platform":"instagram","replyId":"<id>"}` (or `facebook`). It deletes only the account's own replies; anyone else's comment gets `forbidden`.
+
 YouTube uses the `youtube.force-ssl` permission the channel already granted. Instagram needs `instagram_manage_comments`, and Facebook needs `pages_read_user_content` and `pages_manage_engagement`. Add them to the Meta app's Login for Business configuration, then run `connectMeta` again and accept. Until then these calls fail with a permissions error from Meta.
 
 ### Does the Meta app need App Review?
@@ -230,7 +232,7 @@ Leave `account` out and the call uses the main channel, as before. A publish to 
 Yes, the same way as YouTube. The first Page (with its Instagram account) is the main one; each extra Page is an "account" with a short name, like `second`. Each Instagram account must be professional and linked to its own Page.
 1. POST `{"action":"connectMeta","token":"<admin token>","account":"second","match":"@second_insta"}`. It returns a `url`, valid for 10 minutes. `match` is the Page's name or id, or its Instagram @username; it picks the Page when the sign-in shares more than one, and an extra account never guesses without it.
 2. Open the link signed in to Facebook as the app's admin. Tick every Page the script posts to, the main one too, so its access stays, and press Continue.
-3. Add `"account":"second"` to any Instagram or Facebook call: `publish`, `channel`, `stats`, `comments`, `reply`.
+3. Add `"account":"second"` to any Instagram or Facebook call: `publish`, `channel`, `stats`, `comments`, `reply`, `deleteReply`.
 Leave `account` out and the call uses the main Page, as before. A publish to an account that is not connected fails at once with `not_connected`. Each Instagram account has its own 50 posts a day.
 
 ### How do I set it up?

@@ -77,6 +77,18 @@ test('reply: Instagram and Facebook post once, and the same text again returns t
   }
 });
 
+test('deleteReply: Instagram and Facebook delete their own replies only', () => {
+  for (const platform of ['instagram', 'facebook']) {
+    const t = metaLoad();
+    const a = t.call('POST', { action: 'reply', token: t.admin, platform, commentId: 'k1', text: 'Thanks!' });
+    const d = t.call('POST', { action: 'deleteReply', token: t.admin, platform, replyId: a.reply.id });
+    assert.equal(d.ok, true, JSON.stringify(d));
+    assert.deepEqual(t.google.meta.deleted, [a.reply.id]);
+    t.google.meta.comments.k2 = [platform === 'instagram' ? { id: 'x9', text: 'hi', username: 'sam' } : { id: 'x9', message: 'hi', from: { id: 'u1' } }];
+    assert.equal(t.call('POST', { action: 'deleteReply', token: t.admin, platform, replyId: 'x9' }).error.code, 'forbidden');
+  }
+});
+
 test('comments: Facebook lists comments on the Page\'s Reels and spots the Page\'s replies', () => {
   const t = metaLoad();
   t.google.meta.comments = {

@@ -174,6 +174,12 @@ function fakeMeta(g, u, m, p) {
   if (parts[1] === 'video_insights') return res(200, { data: [{ name: 'blue_reels_play_count', values: [{ value: 150 }] }] });
   if (parts[0] === 'ig1' && q.fields === 'followers_count') return res(200, { followers_count: 41 });
   if (parts[0] === 'page1' && q.fields === 'followers_count,fan_count') return res(200, { followers_count: 3 });
+  const found = parts.length === 1 && Object.entries(meta.comments || {}).find(([, l]) => l.some((x) => x.id === parts[0]));
+  if (found) {
+    const [parent, list] = found;
+    if (q.method === 'delete') { meta.comments[parent] = list.filter((x) => x.id !== parts[0]); (meta.deleted = meta.deleted || []).push(parts[0]); return res(200, { success: true }); }
+    return res(200, list.find((x) => x.id === parts[0]));
+  }
   const up = meta.uploads[parts[0]];
   if (up && up.kind === 'ig') {
     if (meta.gone && meta.gone.includes(parts[0])) return res(400, { error: { code: 100, error_subcode: 33, message: `Unsupported get request. Object with ID '${parts[0]}' does not exist` } });
