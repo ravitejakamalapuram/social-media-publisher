@@ -2,7 +2,7 @@
  * Shared pieces with no Google services in them: errors, ids, input checks and the platform list.
  */
 
-const API_VERSION = '1.1.1';
+const API_VERSION = '1.2.0';
 const NAME_RE = /^[a-z0-9-]{1,40}$/;
 const JOB_STATUSES = ['queued', 'running', 'done', 'failed', 'cancelled'];
 const MAX_ATTEMPTS = 3;
@@ -22,7 +22,7 @@ class ApiError extends Error {
 
 /** Every publishing platform. A new platform is one new file and one line here. */
 function platforms_() {
-  return { youtube: YouTube, instagram: Instagram, facebook: Facebook, linkedin: LinkedIn };
+  return { youtube: YouTube, instagram: Instagram, facebook: Facebook, linkedin: LinkedIn, threads: Threads };
 }
 
 function adapterFor_(name) {
@@ -38,6 +38,16 @@ function optText_(v, field, max) {
   if (typeof v !== 'string') throw new ApiError('invalid', `${field} must be text`);
   if (v.length > max) throw new ApiError('invalid', `${field} is ${v.length} characters; the limit is ${max}`);
   return v;
+}
+
+/** UTF-8 length of a string, the unit YouTube counts descriptions in. */
+function utf8Bytes_(s) {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
 }
 
 function optBool_(v, field) {

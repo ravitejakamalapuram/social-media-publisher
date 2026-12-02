@@ -26,6 +26,7 @@ const res = (code, body, headers, bytes) => ({
   getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body || {})),
   getHeaders: () => headers || {},
   getContent: () => bytes || [],
+  getBlob: () => ({ blobBytes: bytes || [], getBytes: () => bytes || [] }),
 });
 const err = (code, reason) => res(code, { error: { message: reason, errors: [{ reason }] } });
 
@@ -45,11 +46,14 @@ function fakeGoogle() {
       if (f.skip > 0) { f.skip--; continue; }
       if (f.times > 0) { f.times--; return err(f.code, f.reason); }
     }
+    if (u.host === 'oauth2.googleapis.com') {
+      return p.payload.refresh_token === 'revoked' ? res(400, { error: 'invalid_grant' }) : res(200, Object.assign({ access_token: 'yt-access', expires_in: 3600 }, p.payload.code ? { refresh_token: 'new-refresh' } : {}));
+    }
     const fileId = u.pathname.split('/files/')[1];
     if (u.host === 'www.googleapis.com' && fileId) {
       const f = g.files[decodeURIComponent(fileId)];
       if (!f) return err(404, 'notFound');
-      if (u.searchParams.get('alt') !== 'media') return res(200, { name: f.name, size: String(f.bytes.length), mimeType: f.mime });
+      if (u.searchParams.get('alt') !== 'media') return res(200, Object.assign({ name: f.name, size: String(f.bytes.length), mimeType: f.mime }, f.ms != null ? { videoMediaMetadata: { durationMillis: String(f.ms) } } : {}));
       const range = p.headers.Range;
       if (!range) return res(200, '', {}, f.bytes);
       const [a, b] = range.replace('bytes=', '').split('-').map(Number);
@@ -90,8 +94,20 @@ function fakeGoogle() {
     if (u.pathname === '/youtube/v3/playlistItems' && m === 'get') return res(200, { items: Object.keys(g.videos).map((id) => ({ contentDetails: { videoId: id } })) });
     if (u.pathname === '/youtube/v3/playlistItems') { g.playlistItems.push(JSON.parse(p.payload).snippet); return res(200, {}); }
     if (u.host === 'api.linkedin.com' || u.host === 'li-upload.example') return fakeLinkedIn(g, u, m, p);
+    if (u.host === 'graph.threads.net') return fakeThreads(g, u, m, p);
     if (u.host === 'graph.facebook.com' || u.host === 'rupload.facebook.com') return fakeMeta(g, u, m, p);
+    if (u.pathname === '/youtube/v3/commentThreads' && m === 'post') {
+      if (g.commentsDown) return res(503, { error: { code: 503, message: 'backend error' } });
+      if (g.noComments) return res(403, { error: { code: 403, message: 'comments are off', errors: [{ reason: 'commentsDisabled' }] } });
+      (g.firstComments = g.firstComments || []).push(JSON.parse(p.payload).snippet);
+      return res(201, { id: 't1' });
+    }
     if (u.pathname === '/youtube/v3/commentThreads') return res(200, { items: g.threads || [] });
+    if (u.hostname === 'youtubeanalytics.googleapis.com') {
+      g.analyticsAuth = (p.headers || {}).Authorization;
+      return g.noAnalytics ? res(403, { error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions' }] } })
+        : res(200, { columnHeaders: [], rows: (g.engaged || []).filter((r) => (u.searchParams.get('filters') || '').replace('video==', '').split(',').includes(r[0])) });
+    }
     if (u.pathname === '/youtube/v3/comments' && m === 'get') return res(200, { items: g.ytReplies || [] });
     if (u.pathname === '/youtube/v3/comments') {
       const sn = JSON.parse(p.payload).snippet;
@@ -128,6 +144,29 @@ function fakeLinkedIn(g, u, m, p) {
 }
 
 /** Fake Meta Graph API: Instagram containers and Facebook Page Reels. */
+/** Fake graph.threads.net: containers finish on the second look; g.th.fail makes the next container end in ERROR. */
+function fakeThreads(g, u, m, p) {
+  const th = g.th = g.th || { containers: {}, published: [], refreshed: 0 };
+  const q = m === 'post' ? new URLSearchParams(p.payload) : u.searchParams;
+  const parts = u.pathname.replace('/v1.0/', '').split('/');
+  if (u.pathname === '/refresh_access_token') { th.refreshed++; return res(200, { access_token: 'th-new', expires_in: 5184000 }); }
+  if (parts[1] === 'threads' && m === 'post') {
+    const id = `tc${Object.keys(th.containers).length + 1}`;
+    th.containers[id] = { params: Object.fromEntries(q), polls: 0, fail: !!th.fail };
+    th.fail = false;
+    return res(200, { id });
+  }
+  if (parts[1] === 'threads_publish') { const id = `tm${th.published.length + 1}`; th.published.push(q.get('creation_id')); return res(200, { id }); }
+  if (parts[1] === 'threads') return res(200, { data: [{ id: 'tm1', permalink: 'https://www.threads.net/@howto/post/A', text: 'Tides\nmore', timestamp: '2026-11-26T00:00:00+0000' }] });
+  if (parts[1] === 'threads_insights') return res(200, { data: [{ name: 'followers_count', total_value: { value: 12 } }] });
+  if (parts[1] === 'insights') return res(200, { data: ['views', 'likes', 'replies', 'reposts', 'quotes', 'shares'].map((name, i) => ({ name, values: [{ value: 10 - i }] })) });
+  const c = th.containers[parts[0]];
+  if (c) return res(200, { status: c.fail ? 'ERROR' : c.polls++ < 1 ? 'IN_PROGRESS' : 'FINISHED', error_message: c.fail ? 'FAILED_DOWNLOADING_VIDEO' : undefined });
+  if (parts[0] === 'me') return res(200, { id: 'tu1', username: 'howto' });
+  if (parts[0].startsWith('tm')) return res(200, { permalink: `https://www.threads.net/@howto/post/${parts[0]}`, timestamp: '2026-11-26T00:00:00+0000' });
+  return res(500, { error: { code: 1, message: `unhandled ${m} ${u}` } });
+}
+
 function fakeMeta(g, u, m, p) {
   const meta = g.meta;
   const parts = u.pathname.split('/').filter(Boolean).slice(1); // drop the version
@@ -136,12 +175,23 @@ function fakeMeta(g, u, m, p) {
     const up = meta.uploads[id];
     if (meta.failNextUpload) { meta.failNextUpload = false; return res(400, {}); }
     if (Number(p.headers.offset) !== up.got.length) return res(400, { error: { code: 100, message: 'bad offset' } });
+    // Facebook Reels: Meta refuses a part of the file (seen 28 Nov 2026 on a 20 MB part)
+    up.blob = !!(p.payload && p.payload.blobBytes);
+    if (up.blob) p = Object.assign({}, p, { payload: p.payload.blobBytes });
+    if (meta.wholeOnly && Number(p.headers.offset) + p.payload.length !== Number(p.headers.file_size)) {
+      return res(206, { debug_info: { retriable: true, type: 'PartialRequestError', message: 'Partial request (did not match length of file)' } });
+    }
     up.got.push(...p.payload);
     // Meta's spurious answer on a whole upload: the bytes arrive, yet it says the request failed.
     if (meta.processingFailed) return res(400, { debug_info: { retriable: false, type: 'ProcessingFailedError', message: 'Request processing failed' } });
     return res(200, { success: true });
   }
   const q = m === 'get' ? Object.fromEntries(u.searchParams) : Object.fromEntries(new URLSearchParams(p.payload));
+  if (parts[0] === 'debug_token') {
+    const ok = q.input_token === 'page-token' && !meta.revoked;
+    return res(200, { data: ok ? { is_valid: true, expires_at: 0, data_access_expires_at: meta.dataUntil || 0, scopes: meta.scopes || [] }
+      : { is_valid: false, error: { code: 190, subcode: 460, message: 'The session has been invalidated because the user changed their password' } } });
+  }
   if (q.access_token !== 'page-token') return res(400, { error: { code: 190, message: 'Invalid OAuth access token' } });
   if (parts[1] === 'media' && m === 'post') {
     const id = `c${Object.keys(meta.uploads).length + 1}`;
@@ -158,7 +208,18 @@ function fakeMeta(g, u, m, p) {
     meta.uploads[id] = { kind: 'fb', got: [], polls: 0 };
     return res(200, { video_id: id, upload_url: `https://rupload.facebook.com/video-upload/v24.0/${id}` });
   }
+  if (parts[0] === 'page1' && parts[1] === 'videos' && m === 'post') {
+    const id = `pv${Object.keys(meta.uploads).length + 1}`;
+    meta.uploads[id] = { kind: 'fb', got: [], polls: 0, params: q };
+    return res(200, { id });
+  }
   if (parts[1] === 'video_reels' && q.upload_phase === 'finish') { meta.uploads[q.video_id].finish = q; return res(200, { success: true }); }
+  if (parts[1] === 'thumbnails') {
+    if (meta.coverDown) return res(500, { error: { code: 2, message: 'temporary', is_transient: true } });
+    if (meta.noCover) return res(400, { error: { code: 100, message: 'Invalid parameter' } });
+    (meta.covers = meta.covers || []).push({ video: parts[0], preferred: p.payload.is_preferred, bytes: p.payload.source.getBytes(), mime: p.payload.source.mime });
+    return res(200, { success: true });
+  }
   if (parts[1] === 'comments' || parts[1] === 'replies') {
     meta.comments = meta.comments || {};
     const list = meta.comments[parts[0]] || [];
@@ -168,7 +229,12 @@ function fakeMeta(g, u, m, p) {
     (meta.replies = meta.replies || []).push({ to: parts[0], text: q.message });
     return res(200, { id: r.id });
   }
-  if (parts[0] === 'ig1' && parts[1] === 'media') return res(200, { data: [{ id: 'm7', permalink: 'https://www.instagram.com/reel/m7/', caption: 'Why Hubble is falling\n#space', timestamp: '2026-11-15T00:00:00+0000', like_count: 40, comments_count: 3 }, { id: 'm8', permalink: 'p8', caption: 'B', like_count: 1, comments_count: 0 }] });
+  if (parts[0] === 'ig1' && parts[1] === 'media') return res(200, { data: [{ id: 'm7', permalink: 'https://www.instagram.com/reel/m7/', caption: 'Why Hubble is falling\n#space', timestamp: '2026-11-15T00:00:00+0000', like_count: 40, comments_count: 3 }, { id: 'm8', permalink: 'p8', caption: 'B', like_count: 1, comments_count: 0, media_type: meta.m8Type }] });
+  if (parts[1] === 'insights' && /reels_skip_rate/.test(q.metric)) {
+    return meta.noWatch || (meta.noWatchFor || []).includes(parts[0]) ? res(400, { error: { code: 100, message: 'metric not supported for this media' } })
+      : res(200, { data: [{ name: 'reels_skip_rate', total_value: { value: 61.5 } }, { name: 'ig_reels_avg_watch_time', total_value: { value: 9200 } }, { name: 'shares', total_value: { value: 4 } }, { name: 'saved', total_value: { value: 2 } }] });
+  }
+  if (parts[1] === 'insights' && q.metric === 'shares,saved') return res(200, { data: [{ name: 'shares', total_value: { value: 7 } }, { name: 'saved', total_value: { value: 11 } }] });
   if (parts[1] === 'insights') return meta.noInsights ? res(400, { error: { code: 10, message: 'needs instagram_manage_insights' } }) : res(200, { data: [{ name: 'views', values: [{ value: 812 }] }, { name: 'reach', values: [{ value: 700 }] }] });
   if (parts[0] === 'page1' && parts[1] === 'video_reels') return res(200, { data: [{ id: 'v1', permalink_url: '/reel/v1', description: 'Mangroves', created_time: '2026-11-15T00:00:00+0000', likes: { summary: { total_count: 9 } }, comments: { summary: { total_count: 1 } } }] });
   if (parts[1] === 'video_insights') return res(200, { data: [{ name: 'blue_reels_play_count', values: [{ value: 150 }] }] });
@@ -197,24 +263,35 @@ function fakeMeta(g, u, m, p) {
 
 function load() {
   const store = {};
+  const cache = new Map();
   const google = fakeGoogle();
   const ctx = vm.createContext({
     console: { log() {}, error() {} },
-    ScriptApp: { getOAuthToken: () => 'oauth' },
+    ScriptApp: {
+      getOAuthToken: () => 'oauth',
+      getScriptId: () => 'script1',
+      getService: () => ({ getUrl: () => 'https://script.example/exec' }),
+      newStateToken: () => { const a = {}; const b = { withMethod: () => b, withArgument: (k, v) => { a[k] = v; return b; }, withTimeout: () => b, createToken: () => `state:${JSON.stringify(a)}` }; return b; },
+    },
+    CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) && !String(k).includes('ACCESS') ? cache.get(k) : null), put: (k, v) => { cache.set(k, v); }, remove: (k) => { cache.delete(k); } }) },
+    HtmlService: { createHtmlOutput: (s) => ({ html: s, setTitle() { return this; } }) },
     UrlFetchApp: { fetch: google.fetch },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; } }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, getKeys: () => Object.keys(store), setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => ({ body: s }) }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'utf8' },
       computeDigest: (alg, s) => [...crypto.createHash('sha256').update(s, 'utf8').digest()].map((b) => (b > 127 ? b - 256 : b)),
       getUuid: () => crypto.randomUUID(),
+      computeHmacSha256Signature: (v, k) => [...crypto.createHmac('sha256', k).update(v, 'utf8').digest()].map((b) => (b > 127 ? b - 256 : b)),
+      base64EncodeWebSafe: (bytes) => (typeof bytes === 'string' ? Buffer.from(bytes, 'utf8') : Buffer.from(bytes.map((b) => b & 255))).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+      base64DecodeWebSafe: (str) => [...Buffer.from(String(str).replace(/-/g, '+').replace(/_/g, '/'), 'base64')],
       sleep: () => {},
-      newBlob: (str) => ({ getBytes: () => [...Buffer.from(str, 'utf8')] }),
+      newBlob: (data, mime, name) => ({ getBytes: () => (typeof data === 'string' ? [...Buffer.from(data, 'utf8')] : data), getDataAsString: () => (typeof data === 'string' ? data : Buffer.from(data.map((b) => b & 255)).toString('utf8')), mime, name }),
     },
   });
-  for (const f of ['core', 'google', 'youtube', 'youtube-auth', 'meta', 'instagram', 'facebook', 'linkedin', 'store', 'worker', 'deploy', 'api']) {
+  for (const f of ['core', 'google', 'youtube', 'youtube-auth', 'meta', 'instagram', 'facebook', 'linkedin', 'threads', 'connections', 'store', 'worker', 'deploy', 'api']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', `${f}.js`), 'utf8'), ctx, { filename: `${f}.js` });
   }
   vm.runInContext('WAIT_MS = 0', ctx); // a waiting job is due again at once, so tests don't sit out the wait

@@ -7,7 +7,7 @@ function google_(method, url, opts) {
   const params = {
     method,
     muteHttpExceptions: true,
-    headers: Object.assign({ Authorization: `Bearer ${url.includes('/youtube/') ? youTubeToken_() : ScriptApp.getOAuthToken()}` }, o.headers || {}),
+    headers: Object.assign({ Authorization: `Bearer ${/\/youtube\/|youtubeanalytics\./.test(url) ? youTubeToken_() : ScriptApp.getOAuthToken()}` }, o.headers || {}),
   };
   if (o.json !== undefined) {
     params.contentType = 'application/json; charset=UTF-8';
@@ -58,7 +58,13 @@ function header_(r, name) {
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 
 function driveMeta_(id) {
-  return googleJson_('get', `${DRIVE}/${encodeURIComponent(id)}?fields=name,size,mimeType&supportsAllDrives=true`);
+  return googleJson_('get', `${DRIVE}/${encodeURIComponent(id)}?fields=name,size,mimeType,videoMediaMetadata&supportsAllDrives=true`);
+}
+
+/** A Drive video's length in seconds from Drive's own metadata (no download), or null while Drive has not measured it. */
+function driveVideoSeconds_(id) {
+  const v = driveMeta_(id).videoMediaMetadata;
+  return v && v.durationMillis != null ? Number(v.durationMillis) / 1000 : null;
 }
 
 /** Bytes start..end (inclusive) of a Drive file, so files larger than 50 MB can be read in parts. */
@@ -66,6 +72,13 @@ function driveRange_(id, start, end) {
   const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
   if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
   return r.getContent();
+}
+
+/** The same range as a Blob: a file of tens of MB as a JS byte array runs Apps Script out of memory (seen 30 Nov 2026 on 29 MB). */
+function driveRangeBlob_(id, start, end) {
+  const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
+  if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
+  return r.getBlob();
 }
 
 function driveBytes_(id) {

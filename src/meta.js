@@ -27,20 +27,32 @@ const META_SCOPES = [
  * With a name, it connects that extra account; match (a Page name or id, or an Instagram @username) picks
  * the Page when the sign-in shares more than one.
  */
-function connectMeta(account, match) {
+function connectMeta(account, match, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('meta', ex);
+  const state = oauthState_('meta', 'metaCallback', { account: name, match: typeof match === 'string' ? match : '', expect: ex }, open);
+  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
   const url = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
   console.log(`Open this link, pick the Page${name ? ` for the account "${name}"` : ''} and its Instagram account, and press Continue (valid 10 minutes):\n${url}`);
   return url;
+}
+
+/**
+ * The same from the editor, which can't pass arguments: put the account name in the Script Property
+ * META_CONNECT_ACCOUNT (and the Page or @username in META_CONNECT_MATCH), run this, and open the link it logs.
+ */
+function connectMetaAccount() {
+  const p = props_();
+  const name = p.getProperty('META_CONNECT_ACCOUNT');
+  if (!name) throw new Error('Add the script property META_CONNECT_ACCOUNT with the account name first, like "second", and META_CONNECT_MATCH with its @username.');
+  return connectMeta(name, p.getProperty('META_CONNECT_MATCH') || '');
 }
 
 /**
@@ -64,15 +76,18 @@ function metaCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('META_APP_ID'), client_secret: p.getProperty('META_APP_SECRET') };
-    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
     // A Page token read with a long-lived user token never expires.
     const long = metaGet_('/oauth/access_token', Object.assign({ grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token }, app));
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
     if (!pages.length) return HtmlService.createHtmlOutput('Sign-in worked, but no Facebook Page was shared. Run connectMeta() again and tick your Page.');
     const page = pickMetaPage_(pages, ACCOUNT, prm.match, p.getProperty(accountKey_('META_PAGE_ID')));
+    if (prm.expect && (!page || page.id !== prm.expect)) { // a reconnect link: only the Page that was connected before
+      return HtmlService.createHtmlOutput('The Page that was connected before was not shared, so nothing changed. Open the reconnect link again, sign in as a person who manages that Page and tick it.');
+    }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
-      return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
+      return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`));
     }
     p.setProperties({ [accountKey_('META_PAGE_ID')]: page.id, [accountKey_('META_PAGE_TOKEN')]: page.access_token });
     const ig = page.instagram_business_account;
@@ -81,9 +96,9 @@ function metaCallback(req) {
     const mainId = p.getProperty('META_PAGE_ID');
     const mainText = ACCOUNT && mainId && !pages.some((x) => x.id === mainId)
       ? ' Warning: the main Page was not ticked, so Meta may stop its posts. Run connectMeta again and tick every Page.' : '';
-    return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`));
   } catch (err) {
-    return HtmlService.createHtmlOutput(`Sign-in failed: ${err.message}`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
   }
 }
 

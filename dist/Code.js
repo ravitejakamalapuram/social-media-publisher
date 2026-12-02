@@ -5,7 +5,7 @@
  * Shared pieces with no Google services in them: errors, ids, input checks and the platform list.
  */
 
-const API_VERSION = '1.1.1';
+const API_VERSION = '1.2.0';
 const NAME_RE = /^[a-z0-9-]{1,40}$/;
 const JOB_STATUSES = ['queued', 'running', 'done', 'failed', 'cancelled'];
 const MAX_ATTEMPTS = 3;
@@ -25,7 +25,7 @@ class ApiError extends Error {
 
 /** Every publishing platform. A new platform is one new file and one line here. */
 function platforms_() {
-  return { youtube: YouTube, instagram: Instagram, facebook: Facebook, linkedin: LinkedIn };
+  return { youtube: YouTube, instagram: Instagram, facebook: Facebook, linkedin: LinkedIn, threads: Threads };
 }
 
 function adapterFor_(name) {
@@ -41,6 +41,16 @@ function optText_(v, field, max) {
   if (typeof v !== 'string') throw new ApiError('invalid', `${field} must be text`);
   if (v.length > max) throw new ApiError('invalid', `${field} is ${v.length} characters; the limit is ${max}`);
   return v;
+}
+
+/** UTF-8 length of a string, the unit YouTube counts descriptions in. */
+function utf8Bytes_(s) {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
 }
 
 function optBool_(v, field) {
@@ -120,7 +130,7 @@ function google_(method, url, opts) {
   const params = {
     method,
     muteHttpExceptions: true,
-    headers: Object.assign({ Authorization: `Bearer ${url.includes('/youtube/') ? youTubeToken_() : ScriptApp.getOAuthToken()}` }, o.headers || {}),
+    headers: Object.assign({ Authorization: `Bearer ${/\/youtube\/|youtubeanalytics\./.test(url) ? youTubeToken_() : ScriptApp.getOAuthToken()}` }, o.headers || {}),
   };
   if (o.json !== undefined) {
     params.contentType = 'application/json; charset=UTF-8';
@@ -171,7 +181,13 @@ function header_(r, name) {
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 
 function driveMeta_(id) {
-  return googleJson_('get', `${DRIVE}/${encodeURIComponent(id)}?fields=name,size,mimeType&supportsAllDrives=true`);
+  return googleJson_('get', `${DRIVE}/${encodeURIComponent(id)}?fields=name,size,mimeType,videoMediaMetadata&supportsAllDrives=true`);
+}
+
+/** A Drive video's length in seconds from Drive's own metadata (no download), or null while Drive has not measured it. */
+function driveVideoSeconds_(id) {
+  const v = driveMeta_(id).videoMediaMetadata;
+  return v && v.durationMillis != null ? Number(v.durationMillis) / 1000 : null;
 }
 
 /** Bytes start..end (inclusive) of a Drive file, so files larger than 50 MB can be read in parts. */
@@ -179,6 +195,13 @@ function driveRange_(id, start, end) {
   const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
   if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
   return r.getContent();
+}
+
+/** The same range as a Blob: a file of tens of MB as a JS byte array runs Apps Script out of memory (seen 30 Nov 2026 on 29 MB). */
+function driveRangeBlob_(id, start, end) {
+  const r = google_('get', `${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Range: `bytes=${start}-${end}` } });
+  if (r.getResponseCode() !== 206 && r.getResponseCode() !== 200) throw upstreamError_(r);
+  return r.getBlob();
 }
 
 function driveBytes_(id) {
@@ -197,9 +220,12 @@ function driveBytes_(id) {
 const YT = 'https://www.googleapis.com/youtube/v3';
 const YT_UPLOAD = 'https://www.googleapis.com/upload/youtube/v3';
 const YT_PRIVACY = ['private', 'unlisted', 'public'];
+const YT_ANALYTICS = 'https://youtubeanalytics.googleapis.com/v2/reports';
 
 const YouTube = {
   name: 'youtube',
+  /** YouTube Data API: title in characters, description in UTF-8 bytes (Telugu takes 3 a letter), tags in total. */
+  limits: { title: 100, descriptionBytes: 5000, tagsTotal: 500 },
 
   /** Checks a publish request and returns the clean version that is stored on the job. */
   validate(p, now) {
@@ -208,10 +234,14 @@ const YouTube = {
     if (!video && !videoId) throw new ApiError('invalid', 'Send video: {"driveFileId": ...} to upload, or videoId to edit a video already on YouTube');
     if (video && videoId) throw new ApiError('invalid', 'Send video or videoId, not both');
 
-    const title = optText_(p.title, 'title', 100);
+    const title = optText_(p.title, 'title', YouTube.limits.title);
     if (video && !title) throw new ApiError('invalid', 'title is required for an upload');
     if (title && /[<>]/.test(title)) throw new ApiError('invalid', 'title cannot contain < or >');
-    const description = optText_(p.description, 'description', 5000);
+    const description = optText_(p.description, 'description', YouTube.limits.descriptionBytes);
+    const bytes = utf8Bytes_(description || '');
+    if (bytes > YouTube.limits.descriptionBytes) {
+      throw new ApiError('invalid', `description is ${bytes} bytes; the limit is ${YouTube.limits.descriptionBytes} bytes (Telugu and other Indic letters take 3 bytes each, emoji 4)`);
+    }
     if (description && /[<>]/.test(description)) throw new ApiError('invalid', 'description cannot contain < or >');
 
     let tags = null;
@@ -220,7 +250,7 @@ const YouTube = {
       tags = p.tags.map((t) => t.trim()).filter(Boolean);
       // YouTube counts a tag with a space as if it had quotes around it, plus a comma between tags.
       const len = tags.reduce((n, t) => n + t.length + (t.includes(' ') ? 2 : 0), 0) + Math.max(tags.length - 1, 0);
-      if (len > 500) throw new ApiError('invalid', `tags add up to ${len} characters; the limit is 500`);
+      if (len > YouTube.limits.tagsTotal) throw new ApiError('invalid', `tags add up to ${len} characters; the limit is ${YouTube.limits.tagsTotal}`);
     }
 
     const categoryId = p.categoryId === undefined || p.categoryId === null ? null : String(p.categoryId);
@@ -252,7 +282,15 @@ const YouTube = {
       playlists = p.playlists;
     }
 
+    const firstComment = optText_(p.firstComment, 'firstComment', 2000);
+    if (firstComment && privacy === 'private') {
+      throw new ApiError('invalid', publishAt
+        ? 'firstComment cannot go on a scheduled video: it is private until publishAt, and YouTube takes no comments on a private video'
+        : 'firstComment needs "privacy": "public" or "unlisted": YouTube takes no comments on a private video');
+    }
+
     return {
+      firstComment,
       video, videoId, title, description, tags, categoryId: categoryId || (video ? '22' : null),
       language: optText_(p.language, 'language', 20),
       madeForKids: video ? optBool_(p.madeForKids, 'madeForKids') === true : optBool_(p.madeForKids, 'madeForKids'),
@@ -264,7 +302,7 @@ const YouTube = {
   },
 
   steps(post) {
-    return [post.video ? 'upload' : 'edit', 'thumbnail', 'captions', 'playlists', 'check'];
+    return [post.video ? 'upload' : 'edit', 'thumbnail', 'captions', 'playlists', 'check'].concat(post.firstComment ? ['comment'] : []);
   },
 
   run(step, job, ctx) {
@@ -279,7 +317,11 @@ const YouTube = {
     return { id: c.id, title: c.snippet.title, url: `https://www.youtube.com/channel/${c.id}` };
   },
 
-  /** Subscribers, total channel views and the newest uploads with views, likes and comments. YouTube has no reach, so that is null. */
+  /**
+   * Subscribers, total channel views and the newest public uploads with views, likes and comments. YouTube has no reach,
+   * so that is null. engagedViews (views that kept playing, the ones the Partner Programme counts) comes from
+   * YouTube Analytics and is null for an account connected without the analytics permission.
+   */
   stats(limit) {
     const c = (googleJson_('get', `${YT}/channels?part=statistics,contentDetails&mine=true`).items || [])[0];
     if (!c) throw new ApiError('not_found', 'This Google account has no YouTube channel');
@@ -287,7 +329,10 @@ const YouTube = {
     const num = (v) => (v == null ? null : Number(v));
     const ids = (googleJson_('get', `${YT}/playlistItems?part=contentDetails&playlistId=${c.contentDetails.relatedPlaylists.uploads}&maxResults=${Math.min(limit, 50)}`).items || [])
       .map((i) => i.contentDetails.videoId);
-    const videos = ids.length ? googleJson_('get', `${YT}/videos?part=snippet,statistics&id=${ids.join(',')}`).items || [] : [];
+    // Only public videos: the uploads list also holds private, unlisted and scheduled uploads, which are not posts yet.
+    const videos = (ids.length ? googleJson_('get', `${YT}/videos?part=snippet,statistics,status&id=${ids.join(',')}`).items || [] : [])
+      .filter((v) => !v.status || !v.status.privacyStatus || v.status.privacyStatus === 'public');
+    const engaged = ids.length ? ytEngagedViews_(ids) : {};
     return {
       followers: st.hiddenSubscriberCount ? null : num(st.subscriberCount),
       channelViews: num(st.viewCount),
@@ -295,6 +340,7 @@ const YouTube = {
         url: `https://youtu.be/${v.id}`, title: v.snippet.title, at: v.snippet.publishedAt,
         likes: num(v.statistics && v.statistics.likeCount), comments: num(v.statistics && v.statistics.commentCount),
         views: num(v.statistics && v.statistics.viewCount), reach: null,
+        engagedViews: engaged[v.id] == null ? null : engaged[v.id],
       })),
     };
   },
@@ -485,6 +531,19 @@ const YT_STEPS = {
     return 'next';
   },
 
+  /** The channel's own first comment under a new public video. YouTube has no API to pin it; that stays a manual step. */
+  comment(p, s, ctx) {
+    if (!p.firstComment || s.commentDone) return 'next';
+    ctx.afterPublish('first comment', () => {
+      googleJson_('post', `${YT}/commentThreads?part=snippet`, {
+        json: { snippet: { videoId: s.videoId, topLevelComment: { snippet: { textOriginal: p.firstComment } } } },
+      });
+    });
+    s.commentDone = true;
+    ctx.save();
+    return 'next';
+  },
+
   /** Reads the video back, so the result shows what YouTube actually did. */
   check(p, s, ctx) {
     const r = googleJson_('get', `${YT}/videos?part=status,snippet&id=${encodeURIComponent(s.videoId)}`);
@@ -507,6 +566,24 @@ const YT_STEPS = {
     return 'next';
   },
 };
+
+/**
+ * {video id: engaged views} for these videos of the channel (at most 200), from YouTube Analytics ("top videos" report).
+ * Empty when the account was connected before the analytics permission was asked for, when the YouTube Analytics
+ * API is off in the Google Cloud project, or on any other refusal: stats must still return the public numbers.
+ */
+function ytEngagedViews_(ids) {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const r = googleJson_('get', `${YT_ANALYTICS}?ids=channel%3D%3DMINE&startDate=2005-01-01&endDate=${today}&metrics=engagedViews&dimensions=video&filters=video%3D%3D${ids.join(',')}&sort=-engagedViews&maxResults=200`);
+    const out = {};
+    (r.rows || []).forEach((row) => { out[row[0]] = Number(row[1]); });
+    return out;
+  } catch (e) {
+    console.log(`YouTube Analytics: ${e.message}`);
+    return {};
+  }
+}
 
 function ytMyPlaylists_() {
   const out = [];
@@ -551,18 +628,23 @@ function ytAccountConnected_(account) {
   return !account || !!props_().getProperty(accountKey_('YT_REFRESH_TOKEN', account));
 }
 
-const YT_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.force-ssl'];
+// yt-analytics.readonly is for engaged views in stats. An account connected before it was added keeps working;
+// it gets engaged views after connectYouTube is run for it again.
+const YT_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.force-ssl',
+  'https://www.googleapis.com/auth/yt-analytics.readonly'];
 
 /** Logs the sign-in link. Open it, pick the channel, press Allow. With a name, it connects that extra account. */
-function connectYouTube(account) {
+function connectYouTube(account, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('YT_CLIENT_ID') || !p.getProperty('YT_CLIENT_SECRET')) {
     throw new Error('Add the YT_CLIENT_ID and YT_CLIENT_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('youTubeCallback').withArgument('account', name).withTimeout(600).createToken();
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('youtube', ex);
+  const state = oauthState_('youtube', 'youTubeCallback', { account: name, expect: ex }, open);
   const q = {
-    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code',
+    client_id: p.getProperty('YT_CLIENT_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code',
     scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state,
   };
   const url = `https://accounts.google.com/o/oauth2/v2/auth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
@@ -586,17 +668,22 @@ function youTubeCallback(req) {
     method: 'post', muteHttpExceptions: true,
     payload: {
       code: req.parameter.code, client_id: p.getProperty('YT_CLIENT_ID'), client_secret: p.getProperty('YT_CLIENT_SECRET'),
-      redirect_uri: ytRedirectUri_(), grant_type: 'authorization_code',
+      redirect_uri: oauthRedirect_(!!(req.parameter && req.parameter.via === 'open')), grant_type: 'authorization_code',
     },
   });
   const t = JSON.parse(r.getContentText());
-  if (!t.refresh_token) return HtmlService.createHtmlOutput(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`);
+  if (!t.refresh_token) return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${String(t.error_description || t.error || r.getResponseCode())}`));
   ACCOUNT = accountName_((req.parameter && req.parameter.account) || '');
+  const expect = (req.parameter && req.parameter.expect) || '';
+  if (expect) { // a reconnect link: only the channel that was connected before
+    const got = ((JSON.parse(UrlFetchApp.fetch(`${YT}/channels?part=id&mine=true`, { headers: { Authorization: `Bearer ${t.access_token}` }, muteHttpExceptions: true }).getContentText()).items || [])[0] || {}).id;
+    if (got !== expect) return HtmlService.createHtmlOutput(htmlEscape_(`That is a different channel (${got || 'none'}), so nothing changed. Open the reconnect link again and pick the channel ${expect}.`));
+  }
   p.setProperty(accountKey_('YT_REFRESH_TOKEN'), t.refresh_token);
   CacheService.getScriptCache().put(accountKey_('YT_ACCESS'), t.access_token, 3000);
   let who = '';
-  try { who = YouTube.whoami().title; } catch (err) { who = `(could not read the channel: ${err.message})`; }
-  return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`);
+  try { const c = YouTube.whoami(); who = c.title; p.setProperty(accountKey_('YT_CHANNEL_ID'), c.id); } catch (err) { who = `(could not read the channel: ${err.message})`; }
+  return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to the YouTube channel: ${who}. You can close this tab.`));
 }
 
 function ytRedirectUri_() {
@@ -652,20 +739,32 @@ const META_SCOPES = [
  * With a name, it connects that extra account; match (a Page name or id, or an Instagram @username) picks
  * the Page when the sign-in shares more than one.
  */
-function connectMeta(account, match) {
+function connectMeta(account, match, expect) {
   const name = accountName_(typeof account === 'string' ? account : '');
   const p = props_();
   if (!p.getProperty('META_APP_ID') || !p.getProperty('META_APP_SECRET')) {
     throw new Error('Add the META_APP_ID and META_APP_SECRET script properties first (see the FAQ).');
   }
-  const state = ScriptApp.newStateToken().withMethod('metaCallback').withArgument('account', name)
-    .withArgument('match', typeof match === 'string' ? match : '').withTimeout(600).createToken();
-  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: ytRedirectUri_(), response_type: 'code', state };
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('meta', ex);
+  const state = oauthState_('meta', 'metaCallback', { account: name, match: typeof match === 'string' ? match : '', expect: ex }, open);
+  const q = { client_id: p.getProperty('META_APP_ID'), redirect_uri: oauthRedirect_(open), response_type: 'code', state };
   // Apps that use Facebook Login for Business name a configuration instead of a list of permissions.
   if (p.getProperty('META_CONFIG_ID')) q.config_id = p.getProperty('META_CONFIG_ID'); else q.scope = META_SCOPES.join(',');
   const url = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${Object.keys(q).map((k) => `${k}=${encodeURIComponent(q[k])}`).join('&')}`;
   console.log(`Open this link, pick the Page${name ? ` for the account "${name}"` : ''} and its Instagram account, and press Continue (valid 10 minutes):\n${url}`);
   return url;
+}
+
+/**
+ * The same from the editor, which can't pass arguments: put the account name in the Script Property
+ * META_CONNECT_ACCOUNT (and the Page or @username in META_CONNECT_MATCH), run this, and open the link it logs.
+ */
+function connectMetaAccount() {
+  const p = props_();
+  const name = p.getProperty('META_CONNECT_ACCOUNT');
+  if (!name) throw new Error('Add the script property META_CONNECT_ACCOUNT with the account name first, like "second", and META_CONNECT_MATCH with its @username.');
+  return connectMeta(name, p.getProperty('META_CONNECT_MATCH') || '');
 }
 
 /**
@@ -689,15 +788,18 @@ function metaCallback(req) {
     const prm = req.parameter || {};
     ACCOUNT = accountName_(prm.account || '');
     const app = { client_id: p.getProperty('META_APP_ID'), client_secret: p.getProperty('META_APP_SECRET') };
-    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: ytRedirectUri_(), code: prm.code }, app));
+    const short = metaGet_('/oauth/access_token', Object.assign({ redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
     // A Page token read with a long-lived user token never expires.
     const long = metaGet_('/oauth/access_token', Object.assign({ grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token }, app));
     const pages = metaGet_('/me/accounts', { fields: 'id,name,access_token,instagram_business_account{id,username}', access_token: long.access_token }).data || [];
     if (!pages.length) return HtmlService.createHtmlOutput('Sign-in worked, but no Facebook Page was shared. Run connectMeta() again and tick your Page.');
     const page = pickMetaPage_(pages, ACCOUNT, prm.match, p.getProperty(accountKey_('META_PAGE_ID')));
+    if (prm.expect && (!page || page.id !== prm.expect)) { // a reconnect link: only the Page that was connected before
+      return HtmlService.createHtmlOutput('The Page that was connected before was not shared, so nothing changed. Open the reconnect link again, sign in as a person who manages that Page and tick it.');
+    }
     if (!page) {
       const names = pages.map((x) => x.name + (x.instagram_business_account ? ` (@${x.instagram_business_account.username})` : '')).join(', ');
-      return HtmlService.createHtmlOutput(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`);
+      return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in worked, but it isn't clear which Page is ${ACCOUNT ? `the account "${ACCOUNT}"` : 'meant'}. Shared: ${names}. Run connectMeta again with match set to one of them.`));
     }
     p.setProperties({ [accountKey_('META_PAGE_ID')]: page.id, [accountKey_('META_PAGE_TOKEN')]: page.access_token });
     const ig = page.instagram_business_account;
@@ -706,9 +808,9 @@ function metaCallback(req) {
     const mainId = p.getProperty('META_PAGE_ID');
     const mainText = ACCOUNT && mainId && !pages.some((x) => x.id === mainId)
       ? ' Warning: the main Page was not ticked, so Meta may stop its posts. Run connectMeta again and tick every Page.' : '';
-    return HtmlService.createHtmlOutput(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Facebook Page: ${page.name}. ${igText}${mainText} You can close this tab.`));
   } catch (err) {
-    return HtmlService.createHtmlOutput(`Sign-in failed: ${err.message}`);
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
   }
 }
 
@@ -815,18 +917,25 @@ const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
 
 // ---- src/instagram.js ----
 /**
- * Instagram adapter: posts a video from Drive as a Reel on the Instagram professional account linked
+ * Instagram adapter: posts a video from Drive as a Reel, or 2 to 10 images as a carousel, on the Instagram professional account linked
  * to the connected Facebook Page (see src/meta.js). Instagram has no private or scheduled posts in its
  * API, so publishAt makes the job wait in the queue until then.
  */
 
 const Instagram = {
   name: 'instagram',
+  /** Caption in characters; hashtags cut from 30 to 5 per post in December 2025. */
+  limits: { caption: 2200, hashtags: 5, title: 100, seconds: 900 },
 
   validate(p, now) {
-    const video = igVideo_(p.video);
-    const caption = optText_(p.caption, 'caption', 2200);
-    if (caption && (caption.match(/#/g) || []).length > 30) throw new ApiError('invalid', 'Instagram allows at most 30 hashtags');
+    const images = igImages_(p.images);
+    if (images && p.video) throw new ApiError('invalid', 'Send either video (a Reel) or images (a carousel), not both');
+    const video = images ? null : igVideo_(p.video);
+    const caption = optText_(p.caption, 'caption', Instagram.limits.caption);
+    const tags = (caption || '').match(/(?<!\S)#[^\s#]+/g) || [];
+    if (tags.length > Instagram.limits.hashtags) {
+      throw new ApiError('invalid', `caption has ${tags.length} hashtags; Instagram allows at most ${Instagram.limits.hashtags} since December 2025`);
+    }
     const coverMs = p.coverAtMs === undefined || p.coverAtMs === null ? null : Number(p.coverAtMs);
     if (coverMs !== null && !(coverMs >= 0)) throw new ApiError('invalid', 'coverAtMs must be a number of milliseconds into the video');
     const coverUrl = p.coverUrl === undefined || p.coverUrl === null ? null : p.coverUrl;
@@ -834,32 +943,64 @@ const Instagram = {
       throw new ApiError('invalid', 'coverUrl must be a public https link to a JPG');
     }
     const publishAt = optFutureTime_(p.publishAt, 'publishAt', now);
+    const firstComment = optText_(p.firstComment, 'firstComment', 2200);
+    if (firstComment && /(?<!\S)#[^\s#]+/.test(firstComment)) {
+      throw new ApiError('invalid', 'firstComment cannot hold hashtags: Instagram counts them with the caption toward its limit of 5');
+    }
+    let collaborators = p.collaborators === undefined || p.collaborators === null ? [] : p.collaborators;
+    if (!Array.isArray(collaborators) || collaborators.length > 3
+      || !collaborators.every((u) => typeof u === 'string' && /^@?[A-Za-z0-9._]{1,30}$/.test(u))) {
+      throw new ApiError('invalid', 'collaborators must be a list of up to 3 Instagram usernames');
+    }
+    collaborators = collaborators.map((u) => u.replace(/^@/, ''));
+    if (images && (coverMs !== null || coverUrl !== null)) throw new ApiError('invalid', 'coverUrl and coverAtMs are for Reels; a carousel shows its first image');
     return {
+      firstComment, collaborators, images,
       video, caption, coverAtMs: coverMs, coverUrl, shareToFeed: optBool_(p.shareToFeed, 'shareToFeed') !== false,
-      title: optText_(p.title, 'title', 100) || (caption || '').split('\n')[0].slice(0, 100),
+      title: optText_(p.title, 'title', Instagram.limits.title) || (caption || '').split('\n')[0].slice(0, Instagram.limits.title),
       notBefore: publishAt,
     };
   },
 
   steps() {
-    return ['container', 'upload', 'process', 'publish', 'check'];
+    return ['container', 'upload', 'process', 'publish', 'check', 'comment'];
   },
 
   run(step, job, ctx) {
     return IG_STEPS[step](job.post, job.state, ctx, metaConfig_(true));
   },
 
-  /** Followers and the newest posts with likes, comments, views and reach (views need instagram_manage_insights). */
+  /**
+   * Followers and the newest posts with likes, comments, views and reach (views need instagram_manage_insights),
+   * plus how each Reel was watched: skipRate (the share of first views that left in the first 3 seconds),
+   * avgWatchTime, shares and saves, as Instagram reports them. The watch numbers are asked for on their own, so
+   * when Instagram refuses them (skipRate is still "in development" there) views and reach still come back.
+   */
   stats(limit) {
     const c = metaConfig_(true);
     const me = metaGet_(`/${c.igId}`, { fields: 'followers_count', access_token: c.token });
-    const media = metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,timestamp,like_count,comments_count', limit, access_token: c.token }).data || [];
+    const media = metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,timestamp,like_count,comments_count,media_type', limit, access_token: c.token }).data || [];
     const ins = metaInsightsEach_(media, (m) => metaGet_(`/${m.id}/insights`, { metric: 'views,reach', access_token: c.token }));
+    // One post Instagram refuses (a photo, an old Reel) must not blank the rest, so each is tried by itself;
+    // three refusals in a row mean the metrics are not available at all, and the asking stops.
+    let refused = 0;
+    const watch = media.map((m) => {
+      if (refused >= 3) return null;
+      try {
+        // Only Reels have watch numbers; carousels and photos report shares and saves.
+        const metric = igType_(m) === 'reel' ? 'reels_skip_rate,ig_reels_avg_watch_time,shares,saved' : 'shares,saved';
+        const r = metaGet_(`/${m.id}/insights`, { metric, access_token: c.token });
+        refused = 0;
+        return r;
+      } catch (e) { refused += 1; console.log(`Instagram watch numbers for ${m.id}: ${e.message}`); return null; }
+    });
+    const num = (r, name) => (r ? metaMetric_(r, name) : null);
     return {
       followers: me.followers_count == null ? null : me.followers_count,
       posts: media.map((m, i) => ({
-        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, likes: m.like_count == null ? null : m.like_count,
+        url: m.permalink, title: firstLine_(m.caption), at: m.timestamp, type: igType_(m), likes: m.like_count == null ? null : m.like_count,
         comments: m.comments_count == null ? null : m.comments_count, views: ins[i] && metaMetric_(ins[i], 'views'), reach: ins[i] && metaMetric_(ins[i], 'reach'),
+        skipRate: num(watch[i], 'reels_skip_rate'), avgWatchTime: num(watch[i], 'ig_reels_avg_watch_time'), shares: num(watch[i], 'shares'), saves: num(watch[i], 'saved'),
       })),
     };
   },
@@ -923,6 +1064,21 @@ const Instagram = {
  * The video: {"driveFileId": ...}, {"url": "https://..."} or both. With a url, Instagram fetches the video
  * itself, which is the dependable way; the Drive file is then only the fallback.
  */
+/** reel, carousel or image, from Instagram's media_type (an old post without one counts as a reel). */
+function igType_(m) {
+  return { CAROUSEL_ALBUM: 'carousel', IMAGE: 'image' }[m.media_type] || 'reel';
+}
+
+/** Carousel images: 2 to 10 public https links to JPGs, which must stay up until the job is done. */
+function igImages_(list) {
+  if (list === undefined || list === null) return null;
+  if (!Array.isArray(list) || list.length < 2 || list.length > 10
+    || !list.every((u) => typeof u === 'string' && u.length <= 2000 && /^https:\/\/[^\s]+$/.test(u))) {
+    throw new ApiError('invalid', 'images must be a list of 2 to 10 public https links to JPG images');
+  }
+  return list.slice();
+}
+
 function igVideo_(v) {
   if (!v || typeof v !== 'object' || v.url === undefined || v.url === null) {
     const file = optFile_(v, 'video');
@@ -945,20 +1101,43 @@ let IG_POLL_MS = 40 * 1000;
 
 /** Forgets the container, so the job's next try starts again from the container step. */
 function igStartOver_(s, ctx) {
-  ['containerId', 'uploadUrl', 'byUrl', 'uploadDoubt', 'processSince', 'size'].forEach((k) => { delete s[k]; });
+  ['containerId', 'children', 'uploadUrl', 'byUrl', 'uploadDoubt', 'processSince', 'size'].forEach((k) => { delete s[k]; });
   s.offset = 0;
   s.stepIndex = 0;
   ctx.save();
+}
+
+/**
+ * A carousel is one container per image (is_carousel_item), then a CAROUSEL container that lists them.
+ * Each image container is saved as it is made, so a retry does not make it twice.
+ */
+function igCarouselContainer_(p, s, ctx, c) {
+  s.children = s.children || [];
+  for (let i = s.children.length; i < p.images.length; i++) {
+    const r = metaPost_(`/${c.igId}/media`, { image_url: p.images[i], is_carousel_item: 'true', access_token: c.token });
+    s.children.push(r.id);
+    ctx.save();
+  }
+  const r = metaPost_(`/${c.igId}/media`, Object.assign({
+    media_type: 'CAROUSEL', children: s.children.join(','), caption: p.caption, access_token: c.token,
+  }, (p.collaborators || []).length ? { collaborators: JSON.stringify(p.collaborators) } : {}));
+  s.containerId = r.id;
+  s.byUrl = true;
+  s.uploadUrl = null;
+  delete s.processSince;
+  ctx.save();
+  return 'next';
 }
 
 const IG_STEPS = {
   /** With a video link Instagram fetches the file itself; without one the upload step sends it from Drive. */
   container(p, s, ctx, c) {
     if (s.containerId) return 'next';
+    if (p.images) return igCarouselContainer_(p, s, ctx, c);
     const byUrl = !!p.video.url && !s.urlFailed;
     const r = metaPost_(`/${c.igId}/media`, Object.assign({
       media_type: 'REELS', caption: p.caption, share_to_feed: String(p.shareToFeed), thumb_offset: p.coverAtMs, access_token: c.token,
-    }, p.coverUrl ? { cover_url: p.coverUrl } : {}, byUrl ? { video_url: p.video.url } : { upload_type: 'resumable' }));
+    }, p.coverUrl ? { cover_url: p.coverUrl } : {}, (p.collaborators || []).length ? { collaborators: JSON.stringify(p.collaborators) } : {}, byUrl ? { video_url: p.video.url } : { upload_type: 'resumable' }));
     s.containerId = r.id;
     s.byUrl = byUrl;
     s.uploadUrl = byUrl ? null : r.uri || `https://rupload.facebook.com/ig-api-upload/${GRAPH_VERSION}/${r.id}`;
@@ -1024,6 +1203,7 @@ const IG_STEPS = {
       }
       if (r.status_code === 'ERROR' || r.status_code === 'EXPIRED') {
         const why = `${r.status_code}): ${r.status || 'no reason given'}`;
+        if (p.images) throw new ApiError('upstream', `Instagram could not make the carousel (${why}. Images must be public JPG links, up to 8 MB each.`);
         if (s.byUrl && p.video.driveFileId) {
           s.urlFailed = why;
           igStartOver_(s, ctx);
@@ -1050,6 +1230,15 @@ const IG_STEPS = {
     return 'next';
   },
 
+  /** The account's own first comment under the new Reel (needs instagram_manage_comments). */
+  comment(p, s, ctx, c) {
+    if (!p.firstComment || s.commentDone) return 'next';
+    ctx.afterPublish('first comment', () => { metaPost_(`/${s.videoId}/comments`, { message: p.firstComment, access_token: c.token }); });
+    s.commentDone = true;
+    ctx.save();
+    return 'next';
+  },
+
   check(p, s, ctx, c) {
     const r = metaGet_(`/${s.videoId}`, { fields: 'permalink,shortcode,timestamp', access_token: c.token });
     if (s.urlFailed) ctx.warn(`Instagram could not take the video from its link (${s.urlFailed}; the file was uploaded from Drive instead`);
@@ -1060,31 +1249,38 @@ const IG_STEPS = {
 
 // ---- src/facebook.js ----
 /**
- * Facebook adapter: posts a video from Drive as a Reel on the connected Facebook Page (see src/meta.js).
- * It can publish now, schedule with publishAt, or leave the Reel as a draft with "state": "draft".
+ * Facebook adapter: posts a video from Drive as a Reel on the connected Facebook Page (see src/meta.js), or, when it
+ * is longer than Page Reels take (90 s), as a normal Page video that Facebook fetches from video.url.
+ * It can publish now, schedule with publishAt, or leave the post as a draft with "state": "draft".
  */
 
 const FB_STATES = ['published', 'draft'];
 
 const Facebook = {
   name: 'facebook',
+  /**
+   * Text caps are our own (Meta documents none for Reels). reelSeconds: Page Reels published through the API run 3 to
+   * 90 s; a longer video goes up as a normal Page video, up to seconds (Meta's 240 minutes).
+   */
+  limits: { title: 100, description: 5000, seconds: 14400, reelSeconds: 90 },
 
   validate(p, now) {
-    const video = optFile_(p.video, 'video');
-    if (!video) throw new ApiError('invalid', 'Send video: {"driveFileId": ...}');
+    const video = p.video && typeof p.video === 'object' && p.video.url != null ? igVideo_(p.video) : optFile_(p.video, 'video');
+    if (!video || !video.driveFileId) throw new ApiError('invalid', 'Send video: {"driveFileId": ...}, plus "url" (a public link to the same file) for a video over 90 s');
     const state = optText_(p.state, 'state', 20) || 'published';
     if (!FB_STATES.includes(state)) throw new ApiError('invalid', `state must be one of ${FB_STATES.join(', ')}`);
     const publishAt = optFutureTime_(p.publishAt, 'publishAt', now);
     if (publishAt && state === 'draft') throw new ApiError('invalid', 'Send publishAt or "state": "draft", not both');
-    const description = optText_(p.description, 'description', 5000);
+    const description = optText_(p.description, 'description', Facebook.limits.description);
     return {
+      thumbnail: optFile_(p.thumbnail, 'thumbnail'),
       video, description, state, publishAt,
-      title: optText_(p.title, 'title', 100) || (description || '').split('\n')[0].slice(0, 100),
+      title: optText_(p.title, 'title', Facebook.limits.title) || (description || '').split('\n')[0].slice(0, Facebook.limits.title),
     };
   },
 
   steps() {
-    return ['start', 'upload', 'finish', 'check'];
+    return ['start', 'upload', 'finish', 'check', 'cover'];
   },
 
   run(step, job, ctx) {
@@ -1167,9 +1363,44 @@ const Facebook = {
   },
 };
 
+// Under Apps Script's 50 MB fetch limit, with room for the request around the bytes.
+let FB_WHOLE_BYTES = 45 * 1024 * 1024;
+
+/**
+ * A video longer than Page Reels take, posted as a normal Page video: Facebook fetches it from video.url
+ * (POST /{page-id}/videos with file_url), so no chunked upload is needed.
+ */
+function fbLongVideo_(p, s, ctx, c) {
+  if (!p.video.url) {
+    throw new ApiError('invalid', `The video is ${Math.round(s.seconds)} s; Facebook Reels take at most ${Facebook.limits.reelSeconds} s. Send video.url, a public link to the same file, to post it as a Page video.`);
+  }
+  const params = { file_url: p.video.url, description: p.description, title: p.title || null, access_token: c.token };
+  if (p.publishAt) Object.assign(params, { published: false, scheduled_publish_time: Math.floor(new Date(p.publishAt).getTime() / 1000) });
+  else if (p.state === 'draft') params.published = false;
+  if (s.posting) {
+    // An earlier try may have reached Facebook without telling us: posting again could make a second video.
+    throw new ApiError('upstream', 'An earlier try to post this Page video got no answer; check the Page and post it by hand if it is missing');
+  }
+  s.posting = true;
+  ctx.save();
+  const r = metaPost_(`/${c.pageId}/videos`, params);
+  s.reelId = r.id;
+  s.videoId = r.id;
+  ctx.save();
+  return 'next';
+}
+
 const FB_STEPS = {
   start(p, s, ctx, c) {
     if (s.reelId) return 'next';
+    if (!s.mode) {
+      let secs = null;
+      try { secs = driveVideoSeconds_(p.video.driveFileId); } catch (e) { /* unknown: try it as a Reel */ }
+      s.mode = secs != null && secs > Facebook.limits.reelSeconds ? 'video' : 'reel';
+      s.seconds = secs;
+      ctx.save();
+    }
+    if (s.mode === 'video') return fbLongVideo_(p, s, ctx, c);
     const r = metaPost_(`/${c.pageId}/video_reels`, { upload_phase: 'start', access_token: c.token });
     s.reelId = r.video_id;
     s.uploadUrl = r.upload_url || `https://rupload.facebook.com/video-upload/${GRAPH_VERSION}/${r.video_id}`;
@@ -1178,8 +1409,34 @@ const FB_STEPS = {
   },
 
   upload(p, s, ctx, c) {
+    if (s.mode === 'video') return 'next';
+    // A job saved by an older version may hold a size measured on a file the build has since replaced, or a
+    // part of a small file that Meta will never take the rest of: measure again, and start a new Reel.
+    if (!s.offset || s.offset < s.size) {
+      if (s.offset) { delete s.reelId; delete s.uploadUrl; }
+      delete s.size;
+    }
+    if (!s.reelId) FB_STEPS.start(p, s, ctx, c);  // a refused whole upload starts again with a new Reel
     metaFileSize_(p, s);
-    return metaSendFile_(p, s, ctx, s.uploadUrl, c.token);
+    // Reels uploads refuse a part of the file ("Partial request (did not match length of file)", seen on every try
+    // of an 81 MB Anaadi episode, 1 Dec 2026), so a Reel goes in one request, and one too big for that fails at once.
+    if (s.size > FB_WHOLE_BYTES) {
+      throw new ApiError('invalid', `The video is ${Math.round(s.size / 1048576)} MB; Facebook takes a Reel only in one request, up to ${Math.round(FB_WHOLE_BYTES / 1048576)} MB. Send a smaller copy.`);
+    }
+    if (s.offset === 0) {
+      try {
+        metaUpload_(s.uploadUrl, c.token, driveRangeBlob_(p.video.driveFileId, 0, s.size - 1), 0, s.size);
+      } catch (e) {  // a refused upload may hold a part already; the retry starts a new Reel instead
+        delete s.reelId;
+        delete s.uploadUrl;
+        ctx.save();
+        throw e;
+      }
+      s.offset = s.size;
+      ctx.save();
+      return 'next';
+    }
+    return 'next';
   },
 
   finish(p, s, ctx, c) {
@@ -1195,6 +1452,26 @@ const FB_STEPS = {
     return 'next';
   },
 
+  /**
+   * Sets the Reel's cover from a Drive image (POST /{video-id}/thumbnails with is_preferred, Meta's "custom cover
+   * photo" for Reels). Runs after processing, since a thumbnail can only go on a video the Page already has.
+   */
+  cover(p, s, ctx, c) {
+    if (!p.thumbnail || s.coverDone) return 'next';
+    ctx.afterPublish('cover', () => {
+      const m = driveMeta_(p.thumbnail.driveFileId);
+      if (Number(m.size) > 10 * 1024 * 1024) throw new ApiError('invalid', 'The cover is over Facebook\'s 10 MB limit');
+      const r = UrlFetchApp.fetch(`${GRAPH}/${s.videoId}/thumbnails`, {
+        method: 'post', muteHttpExceptions: true,
+        payload: { access_token: c.token, is_preferred: 'true', source: Utilities.newBlob(driveBytes_(p.thumbnail.driveFileId), m.mimeType || 'image/jpeg', 'cover.jpg') },
+      });
+      if (r.getResponseCode() < 200 || r.getResponseCode() >= 300) throw metaError_(r);
+    });
+    s.coverDone = true;
+    ctx.save();
+    return 'next';
+  },
+
   /** Waits for Facebook to finish processing, so a broken video shows up as a failed job. */
   check(p, s, ctx, c) {
     for (;;) {
@@ -1203,10 +1480,11 @@ const FB_STEPS = {
       const phases = [st.uploading_phase, st.processing_phase, st.publishing_phase].filter(Boolean);
       const bad = phases.find((x) => x.status === 'error');
       if (st.video_status === 'error' || bad) {
-        throw new ApiError('upstream', `Facebook could not process the Reel: ${(bad && bad.errors && bad.errors[0] && bad.errors[0].message) || 'no reason given'}`);
+        throw new ApiError('upstream', `Facebook could not process the ${s.mode === 'video' ? 'video' : 'Reel'}: ${(bad && bad.errors && bad.errors[0] && bad.errors[0].message) || 'no reason given'}`);
       }
-      if (st.video_status === 'ready' || (st.publishing_phase && st.publishing_phase.status === 'complete') || p.state === 'draft' || p.publishAt) {
-        const link = r.permalink_url ? (r.permalink_url.startsWith('http') ? r.permalink_url : `https://www.facebook.com${r.permalink_url}`) : `https://www.facebook.com/reel/${s.videoId}`;
+      if (st.video_status === 'ready' || (st.publishing_phase && st.publishing_phase.status === 'complete') || (s.mode !== 'video' && (p.state === 'draft' || p.publishAt))
+        || (s.mode === 'video' && (p.state === 'draft' || p.publishAt) && st.uploading_phase && st.uploading_phase.status === 'complete')) {
+        const link = r.permalink_url ? (r.permalink_url.startsWith('http') ? r.permalink_url : `https://www.facebook.com${r.permalink_url}`) : `https://www.facebook.com/${s.mode === 'video' ? `${c.pageId}/videos` : 'reel'}/${s.videoId}`;
         ctx.result({ videoId: s.videoId, url: link, state: p.publishAt ? 'scheduled' : p.state, publishAt: p.publishAt || null, videoStatus: st.video_status || null });
         return 'next';
       }
@@ -1236,12 +1514,13 @@ let LI_MIN_BYTES = 75 * 1024;
 
 const LinkedIn = {
   name: 'linkedin',
+  limits: { text: 3000, title: 200 },
 
   validate(p) {
     const video = optFile_(p.video, 'video');
     if (!video) throw new ApiError('invalid', 'Send video: {"driveFileId": ...}');
-    const text = optText_(p.text !== undefined ? p.text : p.description, 'text', 3000);
-    const title = optText_(p.title, 'title', 200);
+    const text = optText_(p.text !== undefined ? p.text : p.description, 'text', LinkedIn.limits.text);
+    const title = optText_(p.title, 'title', LinkedIn.limits.title);
     let visibility = optText_(p.visibility, 'visibility', 20) || 'PUBLIC';
     visibility = visibility.toUpperCase();
     if (!LI_VISIBILITY.includes(visibility)) throw new ApiError('invalid', `visibility must be one of ${LI_VISIBILITY.join(', ')}`);
@@ -1434,6 +1713,462 @@ function linkedInCallback(req) {
   return HtmlService.createHtmlOutput(`Connected. Social Media Publisher now posts to LinkedIn as: ${who}. The sign-in lasts until ${p.getProperty('LI_EXPIRES_AT')}. You can close this tab.`);
 }
 
+// ---- src/threads.js ----
+/**
+ * Threads adapter: posts a video to a Threads profile with the Threads API (graph.threads.net).
+ *
+ * Threads only fetches videos from a public link, so a post needs video: {"url": "https://..."}; there is
+ * no upload from Drive. Sign-in needs two Script Properties from the Meta app's Threads use case:
+ * THREADS_APP_ID and THREADS_APP_SECRET (the Threads ones, not META_APP_ID), with
+ * https://script.google.com/macros/d/<script id>/usercallback in its "Redirect Callback URLs".
+ * Run connectThreads() in the editor (or the connectThreads action) and open the link it logs.
+ *
+ * Threads tokens last 60 days and can be renewed without signing in again: every use renews a token that
+ * is more than a day old once it has under 50 days left, so a profile that posts or reads stats at least
+ * every few weeks never runs out. Extra profiles are "accounts", the same as extra YouTube channels.
+ */
+
+const THREADS = 'https://graph.threads.net';
+const THREADS_GRAPH = `${THREADS}/v1.0`;
+const THREADS_SCOPES = ['threads_basic', 'threads_content_publish', 'threads_manage_insights'];
+const THREADS_DAY_MS = 24 * 3600 * 1000;
+let THREADS_POLL_MS = 40 * 1000;
+let THREADS_PROCESS_MS = 20 * 60 * 1000;
+
+const Threads = {
+  name: 'threads',
+  /** text counts emojis as their UTF-8 bytes (Threads' rule); only the first hashtag becomes the post's topic tag. */
+  limits: { text: 500, hashtags: 1, title: 100, seconds: 300 },
+
+  validate(p, now) {
+    const v = p.video;
+    if (!v || typeof v !== 'object' || typeof v.url !== 'string' || v.url.length > 2000 || !/^https:\/\/[^\s]+$/.test(v.url)) {
+      throw new ApiError('invalid', 'Send video: {"url": "https://..."}. Threads only fetches videos from a public link.');
+    }
+    const text = p.text !== undefined ? p.text : p.caption;
+    if (text !== undefined && text !== null && typeof text !== 'string') throw new ApiError('invalid', 'text must be text');
+    const len = threadsLength_(text || '');
+    if (len > Threads.limits.text) throw new ApiError('invalid', `text is ${len} characters (emojis count as their UTF-8 bytes); the limit is ${Threads.limits.text}`);
+    return {
+      video: { url: v.url }, text: text || '',
+      title: optText_(p.title, 'title', Threads.limits.title) || (text || '').split('\n')[0].slice(0, Threads.limits.title),
+      notBefore: optFutureTime_(p.publishAt, 'publishAt', now),
+    };
+  },
+
+  steps() {
+    return ['container', 'process', 'publish', 'check'];
+  },
+
+  run(step, job, ctx) {
+    return THREADS_STEPS[step](job.post, job.state, ctx, threadsConfig_());
+  },
+
+  /** Followers and the newest posts with views, likes, replies, reposts, quotes and shares (threads_manage_insights). */
+  stats(limit) {
+    const c = threadsConfig_();
+    const posts = threadsGet_(`/${c.userId}/threads`, { fields: 'id,permalink,text,timestamp', limit, access_token: c.token }).data || [];
+    let followers = null;
+    try {
+      followers = metaMetric_(threadsGet_(`/${c.userId}/threads_insights`, { metric: 'followers_count', access_token: c.token }), 'followers_count');
+    } catch (e) { console.log(`Threads followers: ${e.message}`); }
+    const ins = metaInsightsEach_(posts, (m) => threadsGet_(`/${m.id}/insights`, { metric: 'views,likes,replies,reposts,quotes,shares', access_token: c.token }));
+    const num = (r, name) => (r ? metaMetric_(r, name) : null);
+    return {
+      followers,
+      posts: posts.map((m, i) => ({
+        url: m.permalink || null, title: firstLine_(m.text), at: m.timestamp, views: num(ins[i], 'views'), likes: num(ins[i], 'likes'),
+        comments: num(ins[i], 'replies'), reposts: num(ins[i], 'reposts'), quotes: num(ins[i], 'quotes'), shares: num(ins[i], 'shares'),
+      })),
+    };
+  },
+
+  whoami() {
+    const c = threadsConfig_();
+    const r = threadsGet_('/me', { fields: 'id,username', access_token: c.token });
+    return { id: r.id, title: r.username, url: `https://www.threads.net/@${r.username}`, tokenExpiresAt: c.expiresAt || null };
+  },
+};
+
+/** Threads' length rule: emojis count as their UTF-8 bytes, every other character as one. */
+const THREADS_EMOJI = [[0x1f000, 0x1faff], [0x2190, 0x21ff], [0x2300, 0x23ff], [0x2600, 0x27bf], [0x2900, 0x297f], [0x2b00, 0x2bff],
+  [0x203c], [0x2049], [0x2122], [0x2139], [0x20e3], [0x3030], [0x303d], [0x3297], [0x3299], [0xfe0f], [0x200d]];
+function threadsLength_(s) {
+  let n = 0;
+  for (const ch of String(s)) {
+    const c = ch.codePointAt(0);
+    const emoji = THREADS_EMOJI.some((r) => c >= r[0] && c <= (r[1] || r[0]));
+    n += emoji ? utf8Bytes_(ch) : 1;
+  }
+  return n;
+}
+
+// ---------- sign-in ----------
+
+/** Logs the sign-in link. Open it while signed in to the Threads profile, and press Allow. */
+function connectThreads(account, expect) {
+  const name = accountName_(typeof account === 'string' ? account : '');
+  const p = props_();
+  if (!p.getProperty('THREADS_APP_ID') || !p.getProperty('THREADS_APP_SECRET')) {
+    throw new Error('Add the THREADS_APP_ID and THREADS_APP_SECRET script properties first (see the FAQ).');
+  }
+  const ex = typeof expect === 'string' ? expect : '';
+  const open = oauthUseOpen_('threads', ex);
+  const state = oauthState_('threads', 'threadsCallback', { account: name, expect: ex }, open);
+  const q = { client_id: p.getProperty('THREADS_APP_ID'), redirect_uri: oauthRedirect_(open), scope: THREADS_SCOPES.join(','), response_type: 'code', state };
+  const url = `https://threads.net/oauth/authorize?${metaQuery_(q)}`;
+  console.log(`Open this link signed in to the Threads profile${name ? ` for the account "${name}"` : ''} and press Allow (valid 10 minutes):\n${url}`);
+  return url;
+}
+
+/** For an extra profile from the editor: set the script property THREADS_CONNECT_ACCOUNT, run this, open the link. */
+function connectThreadsAccount() {
+  const name = props_().getProperty('THREADS_CONNECT_ACCOUNT');
+  if (!name) throw new Error('Add the script property THREADS_CONNECT_ACCOUNT with the account name first, like "second".');
+  return connectThreads(name);
+}
+
+function threadsCallback(req) {
+  try {
+    const p = props_();
+    const prm = req.parameter || {};
+    ACCOUNT = accountName_(prm.account || '');
+    const app = { client_id: p.getProperty('THREADS_APP_ID'), client_secret: p.getProperty('THREADS_APP_SECRET') };
+    const short = threadsFetch_('post', `${THREADS}/oauth/access_token`, Object.assign({ grant_type: 'authorization_code', redirect_uri: oauthRedirect_(prm.via === 'open'), code: prm.code }, app));
+    const long = threadsFetch_('get', `${THREADS}/access_token`, { grant_type: 'th_exchange_token', client_secret: app.client_secret, access_token: short.access_token });
+    // The id from /me comes back as text; short.user_id is a JSON number that can lose digits.
+    const me = threadsGet_('/me', { fields: 'id', access_token: long.access_token }).id;
+    if (prm.expect && me !== prm.expect) { // a reconnect link: only the profile that was connected before
+      return HtmlService.createHtmlOutput('That is a different Threads profile, so nothing changed. Sign in to Threads as the profile that was connected before and open the reconnect link again.');
+    }
+    threadsStore_(long, me);
+    const who = Threads.whoami();
+    return HtmlService.createHtmlOutput(htmlEscape_(`Connected${ACCOUNT ? ` as the account "${ACCOUNT}"` : ''}. Social Media Publisher now posts to Threads as @${who.title}. You can close this tab.`));
+  } catch (err) {
+    return HtmlService.createHtmlOutput(htmlEscape_(`Sign-in failed: ${err.message}`));
+  }
+}
+
+function threadsStore_(t, userId) {
+  const now = Date.now();
+  const v = {
+    [accountKey_('THREADS_TOKEN')]: t.access_token,
+    [accountKey_('THREADS_EXPIRES_AT')]: new Date(now + Number(t.expires_in || 60 * 86400) * 1000).toISOString(),
+    [accountKey_('THREADS_RENEWED_AT')]: new Date(now).toISOString(),
+  };
+  if (userId) v[accountKey_('THREADS_USER_ID')] = userId;
+  props_().setProperties(v);
+}
+
+function threadsConnected_(account) {
+  return !account || !!props_().getProperty(accountKey_('THREADS_TOKEN', account));
+}
+
+/** The token and profile id, renewing a token with under 50 days left (Threads renews only tokens over a day old). */
+function threadsConfig_() {
+  const p = props_();
+  const c = { token: p.getProperty(accountKey_('THREADS_TOKEN')), userId: p.getProperty(accountKey_('THREADS_USER_ID')), expiresAt: p.getProperty(accountKey_('THREADS_EXPIRES_AT')) };
+  const what = ACCOUNT ? `The Threads account "${ACCOUNT}"` : 'Threads';
+  if (!c.token || !c.userId) throw new ApiError('not_connected', `${what} is not connected yet; run connectThreads (see the FAQ)`, { retry: false });
+  const now = Date.now();
+  const left = c.expiresAt ? Date.parse(c.expiresAt) - now : Infinity;
+  if (left <= 0) throw new ApiError('not_connected', `${what} sign-in ran out on ${c.expiresAt}; run connectThreads again`, { retry: false });
+  const renewed = Date.parse(p.getProperty(accountKey_('THREADS_RENEWED_AT')) || 0);
+  if (left < 50 * THREADS_DAY_MS && now - renewed > THREADS_DAY_MS) {
+    try {
+      const t = threadsFetch_('get', `${THREADS}/refresh_access_token`, { grant_type: 'th_refresh_token', access_token: c.token });
+      threadsStore_(t);
+      c.token = t.access_token;
+      c.expiresAt = p.getProperty(accountKey_('THREADS_EXPIRES_AT'));
+    } catch (e) { console.log(`Threads token renewal failed (the old one still works until ${c.expiresAt}): ${e.message}`); }
+  }
+  return c;
+}
+
+function threadsFetch_(method, path, params) {
+  return metaFetch_(method, path.startsWith('https://') ? path : `${THREADS_GRAPH}${path}`, params);
+}
+function threadsGet_(path, params) { return threadsFetch_('get', path, params); }
+function threadsPost_(path, params) { return threadsFetch_('post', path, params); }
+
+// ---------- posting ----------
+
+function threadsStartOver_(s, ctx) {
+  ['containerId', 'processSince'].forEach((k) => { delete s[k]; });
+  s.stepIndex = 0;
+  ctx.save();
+}
+
+const THREADS_STEPS = {
+  container(p, s, ctx, c) {
+    if (s.containerId) return 'next';
+    s.containerId = threadsPost_(`/${c.userId}/threads`, { media_type: 'VIDEO', video_url: p.video.url, text: p.text || null, access_token: c.token }).id;
+    delete s.processSince;
+    ctx.save();
+    return 'next';
+  },
+
+  /** Threads fetches and processes the video before it can be published; Meta suggests waiting about 30 s. */
+  process(p, s, ctx, c) {
+    if (!s.containerId) { threadsStartOver_(s, ctx); throw new ApiError('upstream', 'The Threads container was lost; starting again', { retry: 'transient' }); }
+    if (!s.processSince) { s.processSince = Date.now(); ctx.save(); }
+    const began = Date.now();
+    for (;;) {
+      const r = threadsGet_(`/${s.containerId}`, { fields: 'status,error_message', access_token: c.token });
+      if (r.status === 'FINISHED' || r.status === 'PUBLISHED') return 'next';
+      if (r.status === 'ERROR' || r.status === 'EXPIRED') {
+        threadsStartOver_(s, ctx);
+        throw new ApiError('upstream', `Threads could not take the video (${r.status}: ${r.error_message || 'no reason given'}). Videos must be MP4/MOV, at most 5 minutes and 1 GB, at a public link.`, { retry: 'transient' });
+      }
+      if (Date.now() - s.processSince > THREADS_PROCESS_MS) {
+        threadsStartOver_(s, ctx);
+        throw new ApiError('upstream', `Threads did not finish processing the video within ${Math.round(THREADS_PROCESS_MS / 60000)} minutes; starting again`, { retry: 'transient' });
+      }
+      if (ctx.outOfTime()) return 'pause';
+      if (Date.now() - began > THREADS_POLL_MS) return 'wait';
+      Utilities.sleep(10 * 1000);
+    }
+  },
+
+  publish(p, s, ctx, c) {
+    if (s.videoId) return 'next';
+    s.videoId = threadsPost_(`/${c.userId}/threads_publish`, { creation_id: s.containerId, access_token: c.token }).id;
+    ctx.save();
+    return 'next';
+  },
+
+  check(p, s, ctx, c) {
+    const r = threadsGet_(`/${s.videoId}`, { fields: 'permalink,timestamp', access_token: c.token });
+    const left = c.expiresAt ? Math.floor((Date.parse(c.expiresAt) - Date.now()) / THREADS_DAY_MS) : null;
+    if (left !== null && left < 10) ctx.warn(`The Threads sign-in runs out in ${left} days and could not be renewed; run connectThreads again.`);
+    ctx.result({ mediaId: s.videoId, url: r.permalink || null, publishedAt: r.timestamp || null });
+    return 'next';
+  },
+};
+
+// ---- src/connections.js ----
+/**
+ * Connection health: is each connected account still signed in, and when does its sign-in run out?
+ *
+ * connections checks every connected account with one or two small reads (nothing is posted). Each row has a
+ * reconnectUrl: a signed link, valid RECONNECT_DAYS, that opens a page with one button starting that account's
+ * sign-in. A reconnect only accepts the channel, Page or profile that was connected before, so a link that leaks
+ * can't move the account to someone else's, and the owner can't pick the wrong one by mistake.
+ */
+const RECONNECT_DAYS = 30;
+const WARN_DAYS = 14;
+const CONN_DAY_MS = 24 * 3600 * 1000;
+
+/** Each sign-in kind: its token property, and whether the main account counts with no token (YouTube's own sign-in). */
+const CONNECTION_KINDS = [
+  { kind: 'youtube', key: 'YT_REFRESH_TOKEN', main: true },
+  { kind: 'meta', key: 'META_PAGE_TOKEN' },
+  { kind: 'threads', key: 'THREADS_TOKEN' },
+];
+
+function connections_() {
+  const keys = props_().getKeys();
+  const rows = [];
+  CONNECTION_KINDS.forEach((k) => connectedAccounts_(keys, k.key, k.main).forEach((a) => rows.push(...checkConnection_(k.kind, a))));
+  return { connections: rows, checkedAt: new Date().toISOString() };
+}
+
+/** Account names with a sign-in: '' for the main one, then each extra account (META_PAGE_TOKEN_CHITTI is "chitti"). */
+function connectedAccounts_(keys, key, main) {
+  const out = main || keys.includes(key) ? [''] : [];
+  keys.filter((k) => k.startsWith(`${key}_`)).forEach((k) => out.push(k.slice(key.length + 1).toLowerCase().replace(/_/g, '-')));
+  return out;
+}
+
+function checkConnection_(kind, account) {
+  const before = ACCOUNT;
+  ACCOUNT = account;
+  try {
+    return CONNECTION_CHECKS[kind]().map((r) => connectionRow_(kind, account, r));
+  } catch (err) {
+    // Meta's rate limits and outages say nothing about the sign-in: "unknown", not "broken".
+    const status = err.details && err.details.retry ? 'unknown' : 'broken';
+    return (kind === 'meta' ? ['facebook', 'instagram'] : [kind]).map((platform) => connectionRow_(kind, account, { platform, status, error: err.message }));
+  } finally {
+    ACCOUNT = before;
+  }
+}
+
+function connectionRow_(kind, account, r) {
+  const soon = r.expiresAt && Date.parse(r.expiresAt) - Date.now() < WARN_DAYS * CONN_DAY_MS;
+  return {
+    platform: r.platform, account: account || null, status: r.status || (soon ? 'expiring' : 'ok'),
+    title: r.title || null, id: r.id || null, url: r.url || null, expiresAt: r.expiresAt || null,
+    error: r.error || null, note: r.note || null, reconnectUrl: reconnectUrl_(kind, account),
+  };
+}
+
+const CONNECTION_CHECKS = {
+  youtube() {
+    const who = YouTube.whoami(); // refreshes the sign-in first, so a revoked one fails here
+    if (props_().getProperty(accountKey_('YT_CHANNEL_ID')) !== who.id) props_().setProperty(accountKey_('YT_CHANNEL_ID'), who.id); // what a reconnect must pick again
+    return [{ platform: 'youtube', title: who.title, id: who.id, url: who.url }];
+  },
+
+  meta() {
+    const c = metaConfig_(false);
+    const p = props_();
+    const d = metaGet_('/debug_token', { input_token: c.token, access_token: `${p.getProperty('META_APP_ID')}|${p.getProperty('META_APP_SECRET')}` }).data || {};
+    if (!d.is_valid) throw new ApiError('not_connected', `Meta no longer accepts this sign-in${d.error && d.error.message ? `: ${d.error.message}` : ''}`);
+    // A Page token never expires by itself, but Meta stops its data access 90 days after the last sign-in.
+    const ends = [d.expires_at, d.data_access_expires_at].map(Number).filter((x) => x > 0);
+    const expiresAt = ends.length ? new Date(Math.min(...ends) * 1000).toISOString() : null;
+    const missing = META_SCOPES.filter((s) => !(d.scopes || []).includes(s));
+    const note = missing.length ? `Missing permissions: ${missing.join(', ')}. Reconnect and accept them.` : null;
+    const one = (platform, fn) => {
+      try { return Object.assign({ platform, expiresAt, note }, fn()); } catch (err) { return { platform, status: err.details && err.details.retry ? 'unknown' : 'broken', error: err.message }; }
+    };
+    return [
+      one('facebook', () => Facebook.whoami()),
+      one('instagram', () => {
+        if (!c.igId) throw new ApiError('not_connected', 'No Instagram professional account is linked to this Page');
+        return Instagram.whoami();
+      }),
+    ];
+  },
+
+  threads() {
+    const who = Threads.whoami(); // renews a sign-in with under 50 days left
+    return [{ platform: 'threads', title: who.title, id: who.id, url: who.url, expiresAt: who.tokenExpiresAt }];
+  },
+};
+
+// ---------- reconnect links ----------
+
+function reconnectQuery_(kind, account, until) {
+  return `kind=${kind}&account=${account || ''}&until=${until}`;
+}
+
+function reconnectUrl_(kind, account) {
+  const q = reconnectQuery_(kind, account, Date.now() + RECONNECT_DAYS * CONN_DAY_MS);
+  return `${ScriptApp.getService().getUrl()}?action=reconnect&${q}&sig=${reconnectSig_(q)}`;
+}
+
+/** HMAC of the link's query with a key only this script knows (made on first use, kept in RECONNECT_KEY). */
+function reconnectSig_(q) {
+  const p = props_();
+  let key = p.getProperty('RECONNECT_KEY');
+  if (!key) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000); // two first calls at once must not make two keys
+    try {
+      key = p.getProperty('RECONNECT_KEY');
+      if (!key) { key = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('RECONNECT_KEY', key); }
+    } finally { lock.releaseLock(); }
+  }
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(q, key)).replace(/=+$/, '');
+}
+
+/** The id a reconnect must sign in as again, or '' when the script never saw one. */
+function reconnectExpect_(kind, account) {
+  const key = { youtube: 'YT_CHANNEL_ID', meta: 'META_PAGE_ID', threads: 'THREADS_USER_ID' }[kind];
+  return props_().getProperty(accountKey_(key, account)) || '';
+}
+
+/** GET ?action=reconnect: checks the signed link and shows one button that starts the sign-in. */
+function reconnectPage_(q) {
+  const page = (text, url) => HtmlService.createHtmlOutput(
+    `<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto;line-height:1.5"><p>${htmlEscape_(text)}</p>${url
+      ? `<p><a href="${htmlEscape_(url)}" target="_top" style="display:inline-block;padding:12px 20px;background:#1a73e8;color:#fff;border-radius:8px;text-decoration:none">Sign in</a></p>` : ''}</div>`,
+  ).setTitle('Reconnect');
+  try {
+    const kind = String(q.kind || '');
+    if (!sameText_(q.sig, reconnectSig_(reconnectQuery_(kind, q.account, q.until)))) return page('This reconnect link is not valid.');
+    if (!(Number(q.until) > Date.now())) return page('This reconnect link has expired. The next daily check sends a new one.');
+    const account = accountName_(q.account || '');
+    const expect = reconnectExpect_(kind, account);
+    const label = { youtube: 'YouTube channel', meta: 'Facebook Page and its Instagram account', threads: 'Threads profile' }[kind];
+    if (!label) return page('This reconnect link is not valid.');
+    if (!expect) return page(`The script doesn't know which ${label} this account had, so it can't check you pick the same one. An admin reconnects it with connect${kind === 'meta' ? 'Meta' : kind === 'threads' ? 'Threads' : 'YouTube'} (see the FAQ).`);
+    const url = kind === 'youtube' ? connectYouTube(account, expect) : kind === 'meta' ? connectMeta(account, expect, expect) : connectThreads(account, expect);
+    const who = { youtube: 'with the Google account that owns the channel, then pick it', meta: 'to Facebook as a person who manages the Page, and tick every Page', threads: 'to Threads as that profile' }[kind];
+    return page(`Reconnect the ${label}${account ? ` of the account "${account}"` : ''}. Sign in ${who}. The button works for 10 minutes; reload this page for a fresh one.`, url);
+  } catch (err) {
+    return page(`Reconnect failed: ${err.message}`);
+  }
+}
+
+/** Compares a signature in constant time. */
+function sameText_(a, b) {
+  a = String(a || ''); b = String(b || '');
+  let d = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) | 0) ^ (b.charCodeAt(i) | 0);
+  return d === 0 && a.length > 0;
+}
+
+function htmlEscape_(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------- open sign-in return ----------
+// By default a sign-in returns to the script's /usercallback, which Google only accepts in a browser signed in to the
+// script owner's Google account. When the Script Property OAUTH_OPEN_REDIRECT lists a kind (youtube, meta, threads),
+// that kind's reconnects (a sign-in that must pick an account already known) return to this web app's own address
+// instead, so they work in any browser profile. The state is then signed with RECONNECT_KEY, runs out after 10 minutes
+// and works once. A first connect (no known account to insist on) keeps /usercallback, so a leaked link can't attach
+// someone else's account. The web app address must first be added as a redirect URI in that provider's app settings
+// (see the FAQ).
+
+const OAUTH_CALLBACKS = { youtube: () => youTubeCallback, meta: () => metaCallback, threads: () => threadsCallback };
+
+function oauthOpen_(kind) {
+  return String(props_().getProperty('OAUTH_OPEN_REDIRECT') || '').split(',').map((s) => s.trim()).includes(kind);
+}
+
+/** Whether this sign-in returns to the web app: only reconnects (with an id to insist on) of a listed kind. */
+function oauthUseOpen_(kind, expect) {
+  return !!expect && oauthOpen_(kind);
+}
+
+/** The redirect URI: the web app for an open return, else /usercallback. The exchange must send the same one. */
+function oauthRedirect_(open) {
+  return open ? ScriptApp.getService().getUrl() : ytRedirectUri_();
+}
+
+/** The OAuth state: a signed one-time state for an open return, else an Apps Script state token for /usercallback. */
+function oauthState_(kind, method, args, open) {
+  if (!open) {
+    let t = ScriptApp.newStateToken().withMethod(method);
+    Object.keys(args).forEach((k) => { t = t.withArgument(k, args[k]); });
+    return t.withTimeout(600).createToken();
+  }
+  const id = Utilities.getUuid();
+  CacheService.getScriptCache().put(`oauth:${id}`, '1', 600);
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify({ k: kind, a: args, u: Date.now() + 600000, i: id }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return `${body}.${reconnectSig_(`oauth:${body}`)}`;
+}
+
+/** True when a GET is a provider sending the user back with our signed state. */
+function isOauthReturn_(q) {
+  return !!(q && q.state && /^[\w-]+\.[\w-]+$/.test(String(q.state)) && (q.code || q.error));
+}
+
+/** GET ?code=...&state=... from the provider: checks the signed state, then runs that kind's callback. */
+function oauthReturn_(q) {
+  const fail = (text) => HtmlService.createHtmlOutput(`<div style="font:16px system-ui,sans-serif;max-width:480px;margin:40px auto">${htmlEscape_(text)}</div>`).setTitle('Sign-in');
+  const [body, sig] = String(q.state).split('.');
+  if (!sameText_(sig, reconnectSig_(`oauth:${body}`))) return fail('This sign-in link is not valid. Open the reconnect link again.');
+  let s;
+  try { s = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString()); } catch (e) { return fail('This sign-in link is not valid. Open the reconnect link again.'); }
+  if (!(s.u > Date.now())) return fail('This sign-in took longer than 10 minutes. Open the reconnect link again.');
+  if (q.error) return fail(`Sign-in was cancelled (${q.error_description || q.error}). Nothing changed.`);
+  const cb = OAUTH_CALLBACKS[s.k];
+  if (!cb) return fail('This sign-in link is not valid.');
+  const cache = CacheService.getScriptCache();
+  if (!s.i || cache.get(`oauth:${s.i}`) !== '1') return fail('This sign-in was already used. Open the reconnect link again.');
+  cache.remove(`oauth:${s.i}`); // one use only
+  try {
+    return cb()({ parameter: Object.assign({}, s.a, { code: q.code, via: 'open' }) });
+  } catch (err) {
+    return fail(`Sign-in failed, nothing changed: ${err.message}`);
+  }
+}
+
 // ---- src/store.js ----
 /**
  * Jobs live in the "Jobs" tab of the Social Media Publisher spreadsheet, one row each, so the owner can read them.
@@ -1576,6 +2311,13 @@ function runJob_(job, started) {
         ctx.warn(`${what}: ${err && err.message ? err.message : err}`);
       }
     },
+    /**
+     * For extras that run after the post is already public (first comment, Reel cover): every failure is a warning,
+     * also one a retry might fix. A retry here could fail a job whose post is live, and the caller would post it again.
+     */
+    afterPublish: (what, fn) => {
+      try { fn(); } catch (err) { ctx.warn(`${what}: ${err && err.message ? err.message : err}`); }
+    },
   };
   saveJob_(job);
   try {
@@ -1612,13 +2354,20 @@ function runJob_(job, started) {
  *   {"ok": true, ...}  or  {"ok": false, "error": {"code": "...", "message": "...", "details": {...}}}
  */
 
-function doGet(e) { return handle_(e, 'GET'); }
+function doGet(e) {
+  const q = (e && e.parameter) || {};
+  if (q.action === 'reconnect') return reconnectPage_(q);
+  if (isOauthReturn_(q)) return oauthReturn_(q); // a sign-in coming back to the web app (OAUTH_OPEN_REDIRECT)
+  return handle_(e, 'GET');
+}
 function doPost(e) { return handle_(e, 'POST'); }
 
 const ROUTES = {
   health: { auth: false, fn: health_ },
   platforms: { fn: platformsInfo_ },
+  video: { fn: videoInfo_ },
   channel: { fn: (req) => adapterFor_(req.platform || 'youtube').whoami() },
+  connections: { fn: () => connections_() },
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },
@@ -1626,6 +2375,7 @@ const ROUTES = {
   publish: { write: true, fn: publish_ },
   connectYouTube: { write: true, admin: true, fn: (req) => ({ url: connectYouTube(req.account || ''), account: req.account || null }) },
   connectMeta: { write: true, admin: true, fn: (req) => ({ url: connectMeta(req.account || '', req.match || ''), account: req.account || null }) },
+  connectThreads: { write: true, admin: true, fn: (req) => ({ url: connectThreads(req.account || ''), account: req.account || null }) },
   get: { fn: (req) => ({ job: presentJob_(jobByIdOrKey_(req)) }) },
   list: { fn: list_ },
   retry: { write: true, fn: retry_ },
@@ -1765,7 +2515,33 @@ function deleteReply_(req) {
 }
 
 function platformsInfo_() {
-  return { platforms: Object.keys(platforms_()) };
+  const all = platforms_();
+  const limits = {};
+  Object.keys(all).forEach((k) => { limits[k] = all[k].limits || {}; });
+  return { platforms: Object.keys(all), limits };
+}
+
+/** A Drive video's name, size and length, read from Drive's metadata, so a caller can check lengths without downloading. */
+function videoInfo_(req) {
+  const id = optText_(req.driveFileId, 'driveFileId', 200);
+  if (!id) throw new ApiError('invalid', 'Send driveFileId');
+  const m = driveMeta_(id);
+  const v = m.videoMediaMetadata || {};
+  return { video: { driveFileId: id, name: m.name, size: Number(m.size), seconds: v.durationMillis != null ? Number(v.durationMillis) / 1000 : null } };
+}
+
+/**
+ * Refuses a video longer than the platform takes (the adapter's limits.seconds), using Drive's metadata.
+ * When Drive has not measured the video yet, the post goes ahead and the platform has the last word.
+ */
+function checkVideoLength_(adapter, post) {
+  const max = (adapter.limits || {}).seconds;
+  if (!max || !post.video || !post.video.driveFileId) return;
+  let s = null;
+  try { s = driveVideoSeconds_(post.video.driveFileId); } catch (err) { return; } // Drive busy or the file unreadable: the job's own steps deal with it
+  if (s != null && s > max) {
+    throw new ApiError('invalid', `The video is ${Math.round(s * 10) / 10} s; ${adapter.name} takes at most ${max} s. Send a shorter version.`);
+  }
 }
 
 function jobByIdOrKey_(req) {
@@ -1794,12 +2570,17 @@ function publish_(req, caller) {
     if (!metaConnected_(ACCOUNT)) throw new ApiError('not_connected', `The Meta account "${ACCOUNT}" is not connected; call connectMeta with that account first`);
     post.account = ACCOUNT;
   }
+  if (adapter.name === 'threads' && ACCOUNT) {
+    if (!threadsConnected_(ACCOUNT)) throw new ApiError('not_connected', `The Threads account "${ACCOUNT}" is not connected; call connectThreads with that account first`);
+    post.account = ACCOUNT;
+  }
   const key = optText_(req.key, 'key', 100);
   return withLock_(() => {
     if (key) {
       const prior = allJobs_().find((j) => j.key === key && j.status !== 'cancelled');
       if (prior) return { job: presentJob_(prior), existing: true };
     }
+    checkVideoLength_(adapter, post);
     const iso = now.toISOString();
     const job = {
       id: newJobId_(now, Utilities.getUuid().slice(0, 4)), key, platform: adapter.name, status: 'queued',

@@ -37,6 +37,8 @@ test('validation explains what is wrong', () => {
   assert.match(bad({ publishAt: future(), privacy: 'public' }), /must be private/);
   assert.match(bad({ publishAt: '2020-01-01T00:00:00Z' }), /future/);
   assert.match(bad({ tags: Array(60).fill('long tag here') }), /limit is 500/);
+  assert.match(bad({ description: 'అ'.repeat(1700) }), /5100 bytes; the limit is 5000 bytes/); // 1,700 letters, 3 bytes each
+  assert.equal(call('POST', post({ token: admin, description: 'అ'.repeat(1666) })).ok, true);
   assert.match(bad({ captions: [{ driveFileId: 'srt' }] }), /language is required/);
 });
 
@@ -182,4 +184,47 @@ test('a second YouTube channel is an account with its own sign-in', () => {
   const job = p({ account: 'second' }).job;
   assert.equal(job.status, 'queued');
   assert.equal(p({}).job.status, 'queued'); // the main channel still needs no account
+});
+
+test('platforms lists each platform with its limits', () => {
+  const { call, admin } = setup();
+  const r = call('GET', { action: 'platforms', token: admin });
+  assert.deepEqual(r.limits.youtube, { title: 100, descriptionBytes: 5000, tagsTotal: 500 });
+  assert.equal(r.limits.instagram.hashtags, 5);
+});
+
+test('firstComment: posted once under a public upload; a refusal is a warning, not a failed job', () => {
+  const t = setup();
+  const q = t.call('POST', post({ token: t.admin, privacy: 'public', firstComment: 'What would you ask a tide?' }));
+  assert.equal(q.ok, true, JSON.stringify(q));
+  for (let i = 0; i < 6; i++) t.call('POST', { action: 'run', token: t.admin });
+  const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
+  assert.equal(job.status, 'done', JSON.stringify(job));
+  assert.equal(t.google.firstComments.length, 1);
+  assert.equal(t.google.firstComments[0].topLevelComment.snippet.textOriginal, 'What would you ask a tide?');
+  assert.equal(t.google.firstComments[0].videoId, job.result.videoId);
+
+  t.google.noComments = true;
+  const q2 = t.call('POST', post({ token: t.admin, privacy: 'public', firstComment: 'Second' }));
+  for (let i = 0; i < 6; i++) t.call('POST', { action: 'run', token: t.admin });
+  const job2 = t.call('GET', { action: 'get', token: t.admin, id: q2.job.id }).job;
+  assert.equal(job2.status, 'done', JSON.stringify(job2));
+  assert.match(job2.result.warnings.join(' '), /first comment/);
+  assert.equal(t.google.firstComments.length, 1);
+});
+
+test('firstComment: refused on a scheduled video', () => {
+  const t = setup();
+  assert.match(t.call('POST', post({ token: t.admin, publishAt: future(), firstComment: 'x' })).error.message, /scheduled video/);
+  assert.match(t.call('POST', post({ token: t.admin, firstComment: 'x' })).error.message, /private video/);
+});
+
+test('firstComment: a server error after the video is up is a warning, never a failed job', () => {
+  const t = setup();
+  t.google.commentsDown = true;
+  const q = t.call('POST', post({ token: t.admin, privacy: 'public', firstComment: 'Hello' }));
+  for (let i = 0; i < 8; i++) t.call('POST', { action: 'run', token: t.admin });
+  const job = t.call('GET', { action: 'get', token: t.admin, id: q.job.id }).job;
+  assert.equal(job.status, 'done', JSON.stringify(job));
+  assert.match(job.result.warnings.join(' '), /first comment/);
 });
