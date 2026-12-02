@@ -84,6 +84,7 @@ test('deleteReply: Instagram and Facebook delete their own replies only', () => 
     const d = t.call('POST', { action: 'deleteReply', token: t.admin, platform, replyId: a.reply.id });
     assert.equal(d.ok, true, JSON.stringify(d));
     assert.deepEqual(t.google.meta.deleted, [a.reply.id]);
+    assert.equal(t.call('POST', { action: 'deleteReply', token: t.admin, platform, replyId: 'gone1' }).gone, true);
     t.google.meta.comments.k2 = [platform === 'instagram' ? { id: 'x9', text: 'hi', username: 'sam' } : { id: 'x9', message: 'hi', from: { id: 'u1' } }];
     assert.equal(t.call('POST', { action: 'deleteReply', token: t.admin, platform, replyId: 'x9' }).error.code, 'forbidden');
   }

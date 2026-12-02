@@ -186,7 +186,7 @@ The script keeps a Page token that doesn't expire. `channel` with `platform` `in
 
 To answer one, POST `{"action":"reply","platform":"youtube","commentId":"<id>","text":"..."}` (any of the three platforms). Sending the same text to the same comment again returns the first reply (`"existing": true`) instead of posting twice, so a retry is safe.
 
-To take back a reply the account posted, POST `{"action":"deleteReply","platform":"instagram","replyId":"<id>"}` (or `facebook`). It deletes only the account's own replies; anyone else's comment gets `forbidden`.
+To take back a reply the account posted, POST `{"action":"deleteReply","platform":"instagram","replyId":"<id>"}` (or `facebook`). It deletes only the account's own replies; anyone else's comment gets `forbidden`. A reply that is already gone returns `"gone": true`, so a retry is safe.
 
 YouTube uses the `youtube.force-ssl` permission the channel already granted. Instagram needs `instagram_manage_comments`, and Facebook needs `pages_read_user_content` and `pages_manage_engagement`. Add them to the Meta app's Login for Business configuration, then run `connectMeta` again and accept. Until then these calls fail with a permissions error from Meta.
 

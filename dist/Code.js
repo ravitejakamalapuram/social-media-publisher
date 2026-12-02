@@ -902,7 +902,11 @@ const Instagram = {
     const c = metaConfig_(true);
     const me = metaGet_(`/${c.igId}`, { fields: 'username', access_token: c.token }).username;
     const id = encodeURIComponent(replyId);
-    const r = metaGet_(`/${id}`, { fields: 'username', access_token: c.token });
+    let r;
+    try { r = metaGet_(`/${id}`, { fields: 'username', access_token: c.token }); } catch (e) {
+      if (/does not exist/i.test(e.message)) return { deleted: replyId, gone: true }; // already deleted: a retry is safe
+      throw e;
+    }
     if (r.username !== me) throw new ApiError('forbidden', 'Only the account\'s own replies can be deleted.');
     metaPost_(`/${id}`, { method: 'delete', access_token: c.token });
     return { deleted: replyId };
@@ -1146,7 +1150,11 @@ const Facebook = {
   deleteReply(replyId) {
     const c = metaConfig_(false);
     const id = encodeURIComponent(replyId);
-    const r = metaGet_(`/${id}`, { fields: 'from', access_token: c.token });
+    let r;
+    try { r = metaGet_(`/${id}`, { fields: 'from', access_token: c.token }); } catch (e) {
+      if (/does not exist/i.test(e.message)) return { deleted: replyId, gone: true }; // already deleted: a retry is safe
+      throw e;
+    }
     if (!r.from || r.from.id !== c.pageId) throw new ApiError('forbidden', 'Only the Page\'s own replies can be deleted.');
     metaPost_(`/${id}`, { method: 'delete', access_token: c.token });
     return { deleted: replyId };

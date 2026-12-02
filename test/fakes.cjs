@@ -174,6 +174,7 @@ function fakeMeta(g, u, m, p) {
   if (parts[1] === 'video_insights') return res(200, { data: [{ name: 'blue_reels_play_count', values: [{ value: 150 }] }] });
   if (parts[0] === 'ig1' && q.fields === 'followers_count') return res(200, { followers_count: 41 });
   if (parts[0] === 'page1' && q.fields === 'followers_count,fan_count') return res(200, { followers_count: 3 });
+  if (parts[0] === 'gone1') return res(400, { error: { code: 100, error_subcode: 33, message: "Unsupported get request. Object with ID 'gone1' does not exist" } });
   const found = parts.length === 1 && Object.entries(meta.comments || {}).find(([, l]) => l.some((x) => x.id === parts[0]));
   if (found) {
     const [parent, list] = found;
