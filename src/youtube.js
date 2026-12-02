@@ -105,7 +105,7 @@ const YouTube = {
   },
 
   /**
-   * Subscribers, total channel views and the newest uploads with views, likes and comments. YouTube has no reach,
+   * Subscribers, total channel views and the newest public uploads with views, likes and comments. YouTube has no reach,
    * so that is null. engagedViews (views that kept playing, the ones the Partner Programme counts) comes from
    * YouTube Analytics and is null for an account connected without the analytics permission.
    */
@@ -116,7 +116,9 @@ const YouTube = {
     const num = (v) => (v == null ? null : Number(v));
     const ids = (googleJson_('get', `${YT}/playlistItems?part=contentDetails&playlistId=${c.contentDetails.relatedPlaylists.uploads}&maxResults=${Math.min(limit, 50)}`).items || [])
       .map((i) => i.contentDetails.videoId);
-    const videos = ids.length ? googleJson_('get', `${YT}/videos?part=snippet,statistics&id=${ids.join(',')}`).items || [] : [];
+    // Only public videos: the uploads list also holds private, unlisted and scheduled uploads, which are not posts yet.
+    const videos = (ids.length ? googleJson_('get', `${YT}/videos?part=snippet,statistics,status&id=${ids.join(',')}`).items || [] : [])
+      .filter((v) => !v.status || !v.status.privacyStatus || v.status.privacyStatus === 'public');
     const engaged = ids.length ? ytEngagedViews_(ids) : {};
     return {
       followers: st.hiddenSubscriberCount ? null : num(st.subscriberCount),
