@@ -917,7 +917,7 @@ function metaMetric_(r, name) {
 
 const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
 
-/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100). */
+/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100; out.truncated when more were left). */
 function metaAllComments_(postId, params, pages) {
   const out = [];
   let after = null;
@@ -927,6 +927,7 @@ function metaAllComments_(postId, params, pages) {
     after = r.paging && r.paging.next && r.paging.cursors && r.paging.cursors.after;
     if (!after) break;
   }
+  out.truncated = !!after;
   return out;
 }
 
@@ -942,15 +943,19 @@ function metaPrivateReply_(c, commentId, text) {
   const now = Date.now();
   const all = p.getProperties();
   Object.keys(all).filter((k) => k.startsWith(prefix)).forEach((k) => {
-    if (now - Number(String(all[k]).split(' ')[0]) > 8 * 86400000) p.deleteProperty(k);
+    if (now - Number(all[k]) > 8 * 86400000) p.deleteProperty(k);
   });
   const key = prefix + commentId;
   const had = p.getProperty(key);
-  if (had) return { privateReply: { commentId, messageId: had.split(' ')[1] || null, existing: true } };
+  if (had) return { privateReply: { commentId, existing: true } };
   const r = metaPost_(`/${c.pageId}/messages`, {
     recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
   });
-  p.setProperty(key, `${now} ${r.message_id || ''}`);
+  try {
+    p.setProperty(key, String(now)); // the timestamp only: about 55 bytes a record, inside the 500 KB store
+  } catch (err) {
+    console.error(`privateReply ${commentId}: sent, but not recorded: ${err.message}`); // the message went out; say so
+  }
   return { privateReply: { commentId, messageId: r.message_id || null, existing: false } };
 }
 
@@ -1055,9 +1060,11 @@ const Instagram = {
     const media = videoId ? [Object.assign({ id: videoId }, metaGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink,caption', access_token: c.token }))]
       : (metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,comments_count', limit: 25, access_token: c.token }).data || []).filter((m) => m.comments_count);
     const out = [];
+    let truncated = false;
     media.forEach((m) => {
       const list = videoId ? metaAllComments_(m.id, { fields, access_token: c.token })
         : metaGet_(`/${m.id}/comments`, { fields, limit: 50, access_token: c.token }).data || [];
+      truncated = truncated || !!list.truncated;
       list.filter((x) => x.username !== me).forEach((x) => {
         const replies = (x.replies && x.replies.data) || [];
         out.push({
@@ -1068,7 +1075,7 @@ const Instagram = {
       });
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return { comments: out.slice(0, limit) };
+    return Object.assign({ comments: out.slice(0, limit) }, videoId ? { truncated: truncated || out.length > limit } : {});
   },
 
   /** One private DM to the person behind a comment (needs instagram_manage_messages). */
@@ -1368,9 +1375,11 @@ const Facebook = {
         fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
       }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
     const out = [];
+    let truncated = false;
     reels.forEach((v) => {
-      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', access_token: c.token })
+      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', order: 'reverse_chronological', access_token: c.token })
         : metaGet_(`/${v.id}/comments`, { fields, filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token }).data || [];
+      truncated = truncated || !!list.truncated;
       list.filter((x) => !(x.from && x.from.id === c.pageId)).forEach((x) => {
         const replies = (x.comments && x.comments.data) || [];
         out.push({
@@ -1382,7 +1391,7 @@ const Facebook = {
       });
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return { comments: out.slice(0, limit) };
+    return Object.assign({ comments: out.slice(0, limit) }, videoId ? { truncated: truncated || out.length > limit } : {});
   },
 
   /** One private Messenger message to the person behind a comment (needs pages_messaging). */
@@ -2573,6 +2582,7 @@ function privateReply_(req) {
   const commentId = optText_(req.commentId, 'commentId', 200);
   const text = optText_(req.text, 'text', 1000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
+  if (utf8Bytes_(text) > 1000) throw new ApiError('invalid', `text is ${utf8Bytes_(text)} bytes; Meta takes at most 1,000 (Telugu letters take 3 bytes each)`);
   return Object.assign({ platform: name }, a.privateReply(commentId, text));
 }
 

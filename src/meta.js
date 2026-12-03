@@ -205,7 +205,7 @@ function metaMetric_(r, name) {
 
 const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
 
-/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100). */
+/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100; out.truncated when more were left). */
 function metaAllComments_(postId, params, pages) {
   const out = [];
   let after = null;
@@ -215,6 +215,7 @@ function metaAllComments_(postId, params, pages) {
     after = r.paging && r.paging.next && r.paging.cursors && r.paging.cursors.after;
     if (!after) break;
   }
+  out.truncated = !!after;
   return out;
 }
 
@@ -230,14 +231,18 @@ function metaPrivateReply_(c, commentId, text) {
   const now = Date.now();
   const all = p.getProperties();
   Object.keys(all).filter((k) => k.startsWith(prefix)).forEach((k) => {
-    if (now - Number(String(all[k]).split(' ')[0]) > 8 * 86400000) p.deleteProperty(k);
+    if (now - Number(all[k]) > 8 * 86400000) p.deleteProperty(k);
   });
   const key = prefix + commentId;
   const had = p.getProperty(key);
-  if (had) return { privateReply: { commentId, messageId: had.split(' ')[1] || null, existing: true } };
+  if (had) return { privateReply: { commentId, existing: true } };
   const r = metaPost_(`/${c.pageId}/messages`, {
     recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
   });
-  p.setProperty(key, `${now} ${r.message_id || ''}`);
+  try {
+    p.setProperty(key, String(now)); // the timestamp only: about 55 bytes a record, inside the 500 KB store
+  } catch (err) {
+    console.error(`privateReply ${commentId}: sent, but not recorded: ${err.message}`); // the message went out; say so
+  }
   return { privateReply: { commentId, messageId: r.message_id || null, existing: false } };
 }

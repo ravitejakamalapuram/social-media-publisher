@@ -69,9 +69,11 @@ const Facebook = {
         fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
       }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
     const out = [];
+    let truncated = false;
     reels.forEach((v) => {
-      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', access_token: c.token })
+      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', order: 'reverse_chronological', access_token: c.token })
         : metaGet_(`/${v.id}/comments`, { fields, filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token }).data || [];
+      truncated = truncated || !!list.truncated;
       list.filter((x) => !(x.from && x.from.id === c.pageId)).forEach((x) => {
         const replies = (x.comments && x.comments.data) || [];
         out.push({
@@ -83,7 +85,7 @@ const Facebook = {
       });
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return { comments: out.slice(0, limit) };
+    return Object.assign({ comments: out.slice(0, limit) }, videoId ? { truncated: truncated || out.length > limit } : {});
   },
 
   /** One private Messenger message to the person behind a comment (needs pages_messaging). */

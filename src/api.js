@@ -167,6 +167,7 @@ function privateReply_(req) {
   const commentId = optText_(req.commentId, 'commentId', 200);
   const text = optText_(req.text, 'text', 1000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
+  if (utf8Bytes_(text) > 1000) throw new ApiError('invalid', `text is ${utf8Bytes_(text)} bytes; Meta takes at most 1,000 (Telugu letters take 3 bytes each)`);
   return Object.assign({ platform: name }, a.privateReply(commentId, text));
 }
 

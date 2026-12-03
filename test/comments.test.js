@@ -158,3 +158,15 @@ test('privateReply: Instagram and Facebook send one DM per comment, and a repeat
   const t = metaLoad();
   assert.equal(t.call('POST', { action: 'privateReply', token: t.admin, platform: 'youtube', commentId: 'k1', text: 'x' }).error.code, 'invalid');
 });
+
+test('privateReply: records older than 8 days are dropped, and text over 1,000 bytes is refused', () => {
+  const t = metaLoad();
+  t.store.META_PR_old = String(Date.now() - 9 * 86400000);
+  t.store.META_PR_recent = String(Date.now() - 86400000);
+  t.call('POST', { action: 'privateReply', token: t.admin, platform: 'instagram', commentId: 'k5', text: 'hi' });
+  assert.equal(t.store.META_PR_old, undefined);
+  assert.ok(t.store.META_PR_recent);
+  assert.ok(Number(t.store.META_PR_k5) > 0);
+  const long = t.call('POST', { action: 'privateReply', token: t.admin, platform: 'instagram', commentId: 'k6', text: 'అ'.repeat(400) });
+  assert.equal(long.error.code, 'invalid');
+});
