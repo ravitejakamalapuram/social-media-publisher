@@ -67,6 +67,7 @@ The HTTP status is always 200. Look at the body: `{"ok": true, ...}` or `{"ok": 
 | `cancel` | Cancels a job that hasn't uploaded its video yet. |
 | `stats` | Followers and the newest posts' numbers for one platform. See "How do I read followers, likes and views?" |
 | `comments`, `reply`, `deleteReply` | Read the newest comments, answer one, or delete the account's own reply. See "How do I read and reply to comments?" |
+| `privateReply` | Send the one private message Meta allows to someone who commented (Instagram, Facebook). See "How do I DM someone who commented?" |
 | `connectYouTube` | Returns a sign-in link for an extra YouTube channel, by `account` name (admin). |
 | `connectMeta` | Returns a sign-in link for an extra Facebook Page and its Instagram account, by `account` name (admin). |
 | `connectThreads` | Returns a Threads sign-in link, optionally for an extra profile by `account` name (admin). |
@@ -192,7 +193,7 @@ The script keeps a Page token that doesn't expire. `channel` with `platform` `in
 `{"action":"stats","platform":"instagram"}` (or `facebook`) with any token, optional `limit` (newest posts, default 25, up to 100). It returns `followers` and `posts`, each with `url`, `title`, `at`, `likes`, `comments`, `views` and `reach`. Views and reach need the `instagram_manage_insights` and `read_insights` permissions; an account connected before they were added gets `null` there until `connectMeta` is run again. `youtube` works too, with any `account`: `followers` is subscribers, `channelViews` is the channel's lifetime views, and each post has views, likes and comments (no reach; only public videos, from the 50 newest uploads, so a private, unlisted or scheduled upload is left out). Each YouTube post also has `engagedViews`: the views where someone stayed instead of swiping away, which are the only Shorts views the Partner Programme counts. It comes from the YouTube Analytics API (enable "YouTube Analytics API" in the Cloud project), is a day or two behind, and is `null` for a channel connected before November 2026 until `connectYouTube` is run again for it, because it needs one more read-only permission. Watch time isn't included; Shorts views don't count toward watch hours anyway. Instagram posts also carry how each Reel was watched, as Instagram reports it: `skipRate` (the share of first views that left in the first 3 seconds), `avgWatchTime`, `shares` and `saves`. Instagram still marks the skip rate as in development, so any of these can be `null`. LinkedIn has no stats yet.
 
 ### How do I read and reply to comments?
-`{"action":"comments","platform":"youtube"}` (or `instagram`, `facebook`) with any token, optional `limit` (newest comments, default 20, up to 100). It returns `comments`, each with `id`, `author`, `text`, `at`, `videoId`, `videoTitle`, `url`, `replies` and `replied` (true once the account has answered it). The account's own comments are left out. Instagram and Facebook look at the comments on the 25 newest Reels.
+`{"action":"comments","platform":"youtube"}` (or `instagram`, `facebook`) with any token, optional `limit` (newest comments, default 20, up to 100). It returns `comments`, each with `id`, `author`, `text`, `at`, `videoId`, `videoTitle`, `url`, `replies` and `replied` (true once the account has answered it). The account's own comments are left out. Instagram and Facebook look at the comments on the 25 newest Reels. To get every comment on one Instagram or Facebook post instead, add `"videoId":"<post id>"` (the id `publish` returned); `limit` can then go up to 1,000, newest first, and `truncated` says whether there were more.
 
 To answer one, POST `{"action":"reply","platform":"youtube","commentId":"<id>","text":"..."}` (any of the three platforms). Sending the same text to the same comment again returns the first reply (`"existing": true`) instead of posting twice, so a retry is safe.
 
@@ -200,6 +201,11 @@ To take back a reply the account posted, POST `{"action":"deleteReply","platform
 
 YouTube uses the `youtube.force-ssl` permission the channel already granted. Instagram needs `instagram_manage_comments`, and Facebook needs `pages_read_user_content` and `pages_manage_engagement`. Add them to the Meta app's Login for Business configuration, then run `connectMeta` again and accept. Until then these calls fail with a permissions error from Meta.
 
+
+### How do I DM someone who commented?
+POST `{"action":"privateReply","platform":"instagram","commentId":"<id>","text":"..."}` (or `facebook`), up to 1,000 bytes (a Telugu letter takes 3). It sends one private message to the person behind that comment: an Instagram DM, or a Messenger message from the Page. Meta's rules: only one message per comment, only within 7 days of the comment, and nothing more unless the person writes back (then you have 24 hours). Sending the same comment again returns the first send (`"existing": true`) instead of messaging twice, so a retry is safe. Only DM people who asked for it, for example by commenting a keyword you requested; unasked DMs get accounts restricted.
+
+It needs `instagram_manage_messages` (Instagram) and `pages_messaging` (Facebook). Add them to the Meta app's Login for Business configuration, then run `connectMeta` again for each account and accept. On Instagram, also turn on Settings → Messages and story replies → Message controls → Connected tools → Allow access to messages, in the Instagram app.
 ### Does the Meta app need App Review?
 No, as long as it only posts to Pages and Instagram accounts of people who have a role on the app (you, as its admin). App Review is only needed to post for other people's accounts.
 

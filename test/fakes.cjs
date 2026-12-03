@@ -223,12 +223,19 @@ function fakeMeta(g, u, m, p) {
   if (parts[1] === 'comments' || parts[1] === 'replies') {
     meta.comments = meta.comments || {};
     const list = meta.comments[parts[0]] || [];
+    const more = (meta.morePages || {})[parts[0]];
+    if (m === 'get' && more) return q.after === 'p2' ? res(200, { data: more }) : res(200, { data: list, paging: { next: 'https://next', cursors: { after: 'p2' } } });
     if (m === 'get') return res(200, { data: list });
     const r = parts[1] === 'replies' ? { id: `r${list.length + 1}`, text: q.message, username: 'howto' } : { id: `r${list.length + 1}`, message: q.message, from: { id: 'page1' } };
     meta.comments[parts[0]] = list.concat([r]);
     (meta.replies = meta.replies || []).push({ to: parts[0], text: q.message });
     return res(200, { id: r.id });
   }
+  if (parts[0] === 'page1' && parts[1] === 'messages') {
+    (meta.messages = meta.messages || []).push({ recipient: q.recipient, message: q.message });
+    return res(200, { recipient_id: 'igsid1', message_id: `mid${meta.messages.length}` });
+  }
+  if (parts[0] === 'v9') return res(200, { id: 'v9', permalink_url: '/reel/v9', description: 'Part 1' });
   if (parts[0] === 'ig1' && parts[1] === 'media') return res(200, { data: [{ id: 'm7', permalink: 'https://www.instagram.com/reel/m7/', caption: 'Why Hubble is falling\n#space', timestamp: '2026-11-15T00:00:00+0000', like_count: 40, comments_count: 3 }, { id: 'm8', permalink: 'p8', caption: 'B', like_count: 1, comments_count: 0, media_type: meta.m8Type }] });
   if (parts[1] === 'insights' && /reels_skip_rate/.test(q.metric)) {
     return meta.noWatch || (meta.noWatchFor || []).includes(parts[0]) ? res(400, { error: { code: 100, message: 'metric not supported for this media' } })
@@ -276,7 +283,7 @@ function load() {
     CacheService: { getScriptCache: () => ({ get: (k) => (cache.has(k) && !String(k).includes('ACCESS') ? cache.get(k) : null), put: (k, v) => { cache.set(k, v); }, remove: (k) => { cache.delete(k); } }) },
     HtmlService: { createHtmlOutput: (s) => ({ html: s, setTitle() { return this; } }) },
     UrlFetchApp: { fetch: google.fetch },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, getKeys: () => Object.keys(store), setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, getKeys: () => Object.keys(store), getProperties: () => Object.assign({}, store), setProperty: (k, v) => { store[k] = String(v); }, deleteProperty: (k) => { delete store[k]; }, setProperties: (o) => { Object.entries(o).forEach(([k, v]) => { store[k] = String(v); }); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => ({ body: s }) }) },
     Utilities: {

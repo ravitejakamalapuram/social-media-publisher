@@ -20,6 +20,8 @@ const META_SCOPES = [
   'instagram_manage_insights', 'read_insights',
   // Reading and answering comments, for the comments and reply actions. Also needs connectMeta() run again.
   'instagram_manage_comments', 'pages_read_user_content', 'pages_manage_engagement',
+  // One private DM to a commenter, for the privateReply action. Also needs connectMeta() run again.
+  'instagram_manage_messages', 'pages_messaging',
 ];
 
 /**
@@ -202,3 +204,45 @@ function metaMetric_(r, name) {
 }
 
 const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
+
+/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100; out.truncated when more were left). */
+function metaAllComments_(postId, params, pages) {
+  const out = [];
+  let after = null;
+  for (let i = 0; i < (pages || 10); i++) {
+    const r = metaGet_(`/${encodeURIComponent(postId)}/comments`, Object.assign({}, params, { limit: 100, after }));
+    out.push(...(r.data || []));
+    after = r.paging && r.paging.next && r.paging.cursors && r.paging.cursors.after;
+    if (!after) break;
+  }
+  out.truncated = !!after;
+  return out;
+}
+
+/**
+ * Sends the one private message Meta allows to the person behind a comment (Instagram or Facebook Page),
+ * within 7 days of the comment. The same comment again returns the first send instead of messaging twice.
+ */
+function metaPrivateReply_(c, commentId, text) {
+  // One Script Property per sent comment (a single value holds only 9 KB). Meta refuses private replies
+  // to comments older than 7 days, so records older than 8 days are dropped.
+  const p = props_();
+  const prefix = `${accountKey_('META_PR')}_`;
+  const now = Date.now();
+  const all = p.getProperties();
+  Object.keys(all).filter((k) => k.startsWith(prefix)).forEach((k) => {
+    if (now - Number(all[k]) > 8 * 86400000) p.deleteProperty(k);
+  });
+  const key = prefix + commentId;
+  const had = p.getProperty(key);
+  if (had) return { privateReply: { commentId, existing: true } };
+  const r = metaPost_(`/${c.pageId}/messages`, {
+    recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
+  });
+  try {
+    p.setProperty(key, String(now)); // the timestamp only: about 55 bytes a record, inside the 500 KB store
+  } catch (err) {
+    console.error(`privateReply ${commentId}: sent, but not recorded: ${err.message}`); // the message went out; say so
+  }
+  return { privateReply: { commentId, messageId: r.message_id || null, existing: false } };
+}

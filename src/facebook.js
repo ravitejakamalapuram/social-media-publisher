@@ -57,17 +57,23 @@ const Facebook = {
     };
   },
 
-  /** Newest comments on the Page's newest Reels, minus the Page's own, with whether the Page replied (needs pages_read_user_content). */
-  comments(limit) {
+  /**
+   * Newest comments on the Page's newest Reels, minus the Page's own, with whether the Page replied (needs pages_read_user_content).
+   * With videoId, every comment on that one Reel instead.
+   */
+  comments(limit, videoId) {
     const c = metaConfig_(false);
-    const reels = (metaGet_(`/${c.pageId}/video_reels`, {
-      fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
-    }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
+    const fields = 'id,message,from,created_time,like_count,comments{from,message}';
+    const reels = videoId ? [Object.assign({ id: videoId }, metaGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink_url,description', access_token: c.token }))]
+      : (metaGet_(`/${c.pageId}/video_reels`, {
+        fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
+      }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
     const out = [];
+    let truncated = false;
     reels.forEach((v) => {
-      const list = metaGet_(`/${v.id}/comments`, {
-        fields: 'id,message,from,created_time,like_count,comments{from,message}', filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token,
-      }).data || [];
+      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', order: 'reverse_chronological', access_token: c.token })
+        : metaGet_(`/${v.id}/comments`, { fields, filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token }).data || [];
+      truncated = truncated || !!list.truncated;
       list.filter((x) => !(x.from && x.from.id === c.pageId)).forEach((x) => {
         const replies = (x.comments && x.comments.data) || [];
         out.push({
@@ -79,7 +85,12 @@ const Facebook = {
       });
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return { comments: out.slice(0, limit) };
+    return Object.assign({ comments: out.slice(0, limit) }, videoId ? { truncated: truncated || out.length > limit } : {});
+  },
+
+  /** One private Messenger message to the person behind a comment (needs pages_messaging). */
+  privateReply(commentId, text) {
+    return metaPrivateReply_(metaConfig_(false), commentId, text);
   },
 
   /** Replies to a comment as the Page. Sending the same text again returns the first reply instead of posting twice. */
