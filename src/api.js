@@ -23,6 +23,7 @@ const ROUTES = {
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },
+  privateReply: { write: true, fn: privateReply_ },
   deleteReply: { write: true, fn: deleteReply_ },
   publish: { write: true, fn: publish_ },
   connectYouTube: { write: true, admin: true, fn: (req) => ({ url: connectYouTube(req.account || ''), account: req.account || null }) },
@@ -142,8 +143,10 @@ function comments_(req) {
   const name = String(req.platform || '');
   const a = adapterFor_(name);
   if (typeof a.comments !== 'function') throw new ApiError('invalid', `${name} has no comments yet. Platforms with comments: ${Object.keys(platforms_()).filter((k) => platforms_()[k].comments).join(', ')}`);
-  const limit = Math.min(Math.max(Number(req.limit) || 20, 1), 100);
-  return Object.assign({ platform: name }, a.comments(limit));
+  const videoId = optText_(req.videoId, 'videoId', 200);
+  if (videoId && a.comments.length < 2) throw new ApiError('invalid', `${name} cannot list the comments of one post yet`);
+  const limit = Math.min(Math.max(Number(req.limit) || 20, 1), videoId ? 1000 : 100);
+  return Object.assign({ platform: name }, a.comments(limit, videoId || undefined));
 }
 
 function reply_(req) {
@@ -154,6 +157,17 @@ function reply_(req) {
   const text = optText_(req.text, 'text', 10000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
   return Object.assign({ platform: name }, a.reply(commentId, text));
+}
+
+/** Sends the one private message Meta allows to a commenter (Instagram, Facebook), within 7 days of the comment. */
+function privateReply_(req) {
+  const name = String(req.platform || '');
+  const a = adapterFor_(name);
+  if (typeof a.privateReply !== 'function') throw new ApiError('invalid', `${name} cannot send private replies`);
+  const commentId = optText_(req.commentId, 'commentId', 200);
+  const text = optText_(req.text, 'text', 1000);
+  if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
+  return Object.assign({ platform: name }, a.privateReply(commentId, text));
 }
 
 /** Deletes a reply the account itself posted (Instagram, Facebook); never someone else's comment. */

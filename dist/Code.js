@@ -732,6 +732,8 @@ const META_SCOPES = [
   'instagram_manage_insights', 'read_insights',
   // Reading and answering comments, for the comments and reply actions. Also needs connectMeta() run again.
   'instagram_manage_comments', 'pages_read_user_content', 'pages_manage_engagement',
+  // One private DM to a commenter, for the privateReply action. Also needs connectMeta() run again.
+  'instagram_manage_messages', 'pages_messaging',
 ];
 
 /**
@@ -915,6 +917,38 @@ function metaMetric_(r, name) {
 
 const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
 
+/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100). */
+function metaAllComments_(postId, params, pages) {
+  const out = [];
+  let after = null;
+  for (let i = 0; i < (pages || 10); i++) {
+    const r = metaGet_(`/${encodeURIComponent(postId)}/comments`, Object.assign({}, params, { limit: 100, after }));
+    out.push(...(r.data || []));
+    after = r.paging && r.paging.next && r.paging.cursors && r.paging.cursors.after;
+    if (!after) break;
+  }
+  return out;
+}
+
+/**
+ * Sends the one private message Meta allows to the person behind a comment (Instagram or Facebook Page),
+ * within 7 days of the comment. The same comment again returns the first send instead of messaging twice.
+ */
+function metaPrivateReply_(c, commentId, text) {
+  const key = accountKey_('META_PRIVATE_REPLIED');
+  const p = props_();
+  const sent = JSON.parse(p.getProperty(key) || '{}');
+  if (sent[commentId]) return { privateReply: { commentId, messageId: sent[commentId], existing: true } };
+  const r = metaPost_(`/${c.pageId}/messages`, {
+    recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
+  });
+  sent[commentId] = r.message_id || 'sent';
+  const ids = Object.keys(sent);
+  ids.slice(0, Math.max(0, ids.length - 3000)).forEach((k) => { delete sent[k]; }); // keep the newest 3,000
+  p.setProperty(key, JSON.stringify(sent));
+  return { privateReply: { commentId, messageId: sent[commentId], existing: false } };
+}
+
 // ---- src/instagram.js ----
 /**
  * Instagram adapter: posts a video from Drive as a Reel, or 2 to 10 images as a carousel, on the Instagram professional account linked
@@ -1005,15 +1039,20 @@ const Instagram = {
     };
   },
 
-  /** Newest comments on the newest Reels, minus the account's own, with whether the account replied (needs instagram_manage_comments). */
-  comments(limit) {
+  /**
+   * Newest comments on the newest Reels, minus the account's own, with whether the account replied (needs instagram_manage_comments).
+   * With videoId, every comment on that one post instead.
+   */
+  comments(limit, videoId) {
     const c = metaConfig_(true);
     const me = metaGet_(`/${c.igId}`, { fields: 'username', access_token: c.token }).username;
-    const media = (metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,comments_count', limit: 25, access_token: c.token }).data || [])
-      .filter((m) => m.comments_count);
+    const fields = 'id,text,username,timestamp,like_count,replies{username,text}';
+    const media = videoId ? [Object.assign({ id: videoId }, metaGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink,caption', access_token: c.token }))]
+      : (metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,comments_count', limit: 25, access_token: c.token }).data || []).filter((m) => m.comments_count);
     const out = [];
     media.forEach((m) => {
-      const list = metaGet_(`/${m.id}/comments`, { fields: 'id,text,username,timestamp,like_count,replies{username,text}', limit: 50, access_token: c.token }).data || [];
+      const list = videoId ? metaAllComments_(m.id, { fields, access_token: c.token })
+        : metaGet_(`/${m.id}/comments`, { fields, limit: 50, access_token: c.token }).data || [];
       list.filter((x) => x.username !== me).forEach((x) => {
         const replies = (x.replies && x.replies.data) || [];
         out.push({
@@ -1025,6 +1064,11 @@ const Instagram = {
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     return { comments: out.slice(0, limit) };
+  },
+
+  /** One private DM to the person behind a comment (needs instagram_manage_messages). */
+  privateReply(commentId, text) {
+    return metaPrivateReply_(metaConfig_(true), commentId, text);
   },
 
   /** Replies to a comment. Sending the same text again returns the first reply instead of posting twice. */
@@ -1307,17 +1351,21 @@ const Facebook = {
     };
   },
 
-  /** Newest comments on the Page's newest Reels, minus the Page's own, with whether the Page replied (needs pages_read_user_content). */
-  comments(limit) {
+  /**
+   * Newest comments on the Page's newest Reels, minus the Page's own, with whether the Page replied (needs pages_read_user_content).
+   * With videoId, every comment on that one Reel instead.
+   */
+  comments(limit, videoId) {
     const c = metaConfig_(false);
-    const reels = (metaGet_(`/${c.pageId}/video_reels`, {
-      fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
-    }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
+    const fields = 'id,message,from,created_time,like_count,comments{from,message}';
+    const reels = videoId ? [Object.assign({ id: videoId }, metaGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink_url,description', access_token: c.token }))]
+      : (metaGet_(`/${c.pageId}/video_reels`, {
+        fields: 'id,permalink_url,description,comments.summary(true).limit(0)', limit: 25, access_token: c.token,
+      }).data || []).filter((v) => v.comments && v.comments.summary && v.comments.summary.total_count);
     const out = [];
     reels.forEach((v) => {
-      const list = metaGet_(`/${v.id}/comments`, {
-        fields: 'id,message,from,created_time,like_count,comments{from,message}', filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token,
-      }).data || [];
+      const list = videoId ? metaAllComments_(v.id, { fields, filter: 'toplevel', access_token: c.token })
+        : metaGet_(`/${v.id}/comments`, { fields, filter: 'toplevel', order: 'reverse_chronological', limit: 50, access_token: c.token }).data || [];
       list.filter((x) => !(x.from && x.from.id === c.pageId)).forEach((x) => {
         const replies = (x.comments && x.comments.data) || [];
         out.push({
@@ -1330,6 +1378,11 @@ const Facebook = {
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     return { comments: out.slice(0, limit) };
+  },
+
+  /** One private Messenger message to the person behind a comment (needs pages_messaging). */
+  privateReply(commentId, text) {
+    return metaPrivateReply_(metaConfig_(false), commentId, text);
   },
 
   /** Replies to a comment as the Page. Sending the same text again returns the first reply instead of posting twice. */
@@ -2371,6 +2424,7 @@ const ROUTES = {
   stats: { fn: (req) => stats_(req) },
   comments: { fn: (req) => comments_(req) },
   reply: { write: true, fn: reply_ },
+  privateReply: { write: true, fn: privateReply_ },
   deleteReply: { write: true, fn: deleteReply_ },
   publish: { write: true, fn: publish_ },
   connectYouTube: { write: true, admin: true, fn: (req) => ({ url: connectYouTube(req.account || ''), account: req.account || null }) },
@@ -2490,8 +2544,10 @@ function comments_(req) {
   const name = String(req.platform || '');
   const a = adapterFor_(name);
   if (typeof a.comments !== 'function') throw new ApiError('invalid', `${name} has no comments yet. Platforms with comments: ${Object.keys(platforms_()).filter((k) => platforms_()[k].comments).join(', ')}`);
-  const limit = Math.min(Math.max(Number(req.limit) || 20, 1), 100);
-  return Object.assign({ platform: name }, a.comments(limit));
+  const videoId = optText_(req.videoId, 'videoId', 200);
+  if (videoId && a.comments.length < 2) throw new ApiError('invalid', `${name} cannot list the comments of one post yet`);
+  const limit = Math.min(Math.max(Number(req.limit) || 20, 1), videoId ? 1000 : 100);
+  return Object.assign({ platform: name }, a.comments(limit, videoId || undefined));
 }
 
 function reply_(req) {
@@ -2502,6 +2558,17 @@ function reply_(req) {
   const text = optText_(req.text, 'text', 10000);
   if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
   return Object.assign({ platform: name }, a.reply(commentId, text));
+}
+
+/** Sends the one private message Meta allows to a commenter (Instagram, Facebook), within 7 days of the comment. */
+function privateReply_(req) {
+  const name = String(req.platform || '');
+  const a = adapterFor_(name);
+  if (typeof a.privateReply !== 'function') throw new ApiError('invalid', `${name} cannot send private replies`);
+  const commentId = optText_(req.commentId, 'commentId', 200);
+  const text = optText_(req.text, 'text', 1000);
+  if (!commentId || !text) throw new ApiError('invalid', 'Send commentId and text');
+  return Object.assign({ platform: name }, a.privateReply(commentId, text));
 }
 
 /** Deletes a reply the account itself posted (Instagram, Facebook); never someone else's comment. */

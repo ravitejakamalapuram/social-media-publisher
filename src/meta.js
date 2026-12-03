@@ -20,6 +20,8 @@ const META_SCOPES = [
   'instagram_manage_insights', 'read_insights',
   // Reading and answering comments, for the comments and reply actions. Also needs connectMeta() run again.
   'instagram_manage_comments', 'pages_read_user_content', 'pages_manage_engagement',
+  // One private DM to a commenter, for the privateReply action. Also needs connectMeta() run again.
+  'instagram_manage_messages', 'pages_messaging',
 ];
 
 /**
@@ -202,3 +204,35 @@ function metaMetric_(r, name) {
 }
 
 const firstLine_ = (s) => String(s || '').split('\n')[0].slice(0, 100);
+
+/** Every top-level comment on one post, following Meta's paging (at most `pages` pages of 100). */
+function metaAllComments_(postId, params, pages) {
+  const out = [];
+  let after = null;
+  for (let i = 0; i < (pages || 10); i++) {
+    const r = metaGet_(`/${encodeURIComponent(postId)}/comments`, Object.assign({}, params, { limit: 100, after }));
+    out.push(...(r.data || []));
+    after = r.paging && r.paging.next && r.paging.cursors && r.paging.cursors.after;
+    if (!after) break;
+  }
+  return out;
+}
+
+/**
+ * Sends the one private message Meta allows to the person behind a comment (Instagram or Facebook Page),
+ * within 7 days of the comment. The same comment again returns the first send instead of messaging twice.
+ */
+function metaPrivateReply_(c, commentId, text) {
+  const key = accountKey_('META_PRIVATE_REPLIED');
+  const p = props_();
+  const sent = JSON.parse(p.getProperty(key) || '{}');
+  if (sent[commentId]) return { privateReply: { commentId, messageId: sent[commentId], existing: true } };
+  const r = metaPost_(`/${c.pageId}/messages`, {
+    recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
+  });
+  sent[commentId] = r.message_id || 'sent';
+  const ids = Object.keys(sent);
+  ids.slice(0, Math.max(0, ids.length - 3000)).forEach((k) => { delete sent[k]; }); // keep the newest 3,000
+  p.setProperty(key, JSON.stringify(sent));
+  return { privateReply: { commentId, messageId: sent[commentId], existing: false } };
+}

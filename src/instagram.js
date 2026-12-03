@@ -87,15 +87,20 @@ const Instagram = {
     };
   },
 
-  /** Newest comments on the newest Reels, minus the account's own, with whether the account replied (needs instagram_manage_comments). */
-  comments(limit) {
+  /**
+   * Newest comments on the newest Reels, minus the account's own, with whether the account replied (needs instagram_manage_comments).
+   * With videoId, every comment on that one post instead.
+   */
+  comments(limit, videoId) {
     const c = metaConfig_(true);
     const me = metaGet_(`/${c.igId}`, { fields: 'username', access_token: c.token }).username;
-    const media = (metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,comments_count', limit: 25, access_token: c.token }).data || [])
-      .filter((m) => m.comments_count);
+    const fields = 'id,text,username,timestamp,like_count,replies{username,text}';
+    const media = videoId ? [Object.assign({ id: videoId }, metaGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink,caption', access_token: c.token }))]
+      : (metaGet_(`/${c.igId}/media`, { fields: 'id,permalink,caption,comments_count', limit: 25, access_token: c.token }).data || []).filter((m) => m.comments_count);
     const out = [];
     media.forEach((m) => {
-      const list = metaGet_(`/${m.id}/comments`, { fields: 'id,text,username,timestamp,like_count,replies{username,text}', limit: 50, access_token: c.token }).data || [];
+      const list = videoId ? metaAllComments_(m.id, { fields, access_token: c.token })
+        : metaGet_(`/${m.id}/comments`, { fields, limit: 50, access_token: c.token }).data || [];
       list.filter((x) => x.username !== me).forEach((x) => {
         const replies = (x.replies && x.replies.data) || [];
         out.push({
@@ -107,6 +112,11 @@ const Instagram = {
     });
     out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     return { comments: out.slice(0, limit) };
+  },
+
+  /** One private DM to the person behind a comment (needs instagram_manage_messages). */
+  privateReply(commentId, text) {
+    return metaPrivateReply_(metaConfig_(true), commentId, text);
   },
 
   /** Replies to a comment. Sending the same text again returns the first reply instead of posting twice. */
