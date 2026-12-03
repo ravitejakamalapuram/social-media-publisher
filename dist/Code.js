@@ -935,18 +935,23 @@ function metaAllComments_(postId, params, pages) {
  * within 7 days of the comment. The same comment again returns the first send instead of messaging twice.
  */
 function metaPrivateReply_(c, commentId, text) {
-  const key = accountKey_('META_PRIVATE_REPLIED');
+  // One Script Property per sent comment (a single value holds only 9 KB). Meta refuses private replies
+  // to comments older than 7 days, so records older than 8 days are dropped.
   const p = props_();
-  const sent = JSON.parse(p.getProperty(key) || '{}');
-  if (sent[commentId]) return { privateReply: { commentId, messageId: sent[commentId], existing: true } };
+  const prefix = `${accountKey_('META_PR')}_`;
+  const now = Date.now();
+  const all = p.getProperties();
+  Object.keys(all).filter((k) => k.startsWith(prefix)).forEach((k) => {
+    if (now - Number(String(all[k]).split(' ')[0]) > 8 * 86400000) p.deleteProperty(k);
+  });
+  const key = prefix + commentId;
+  const had = p.getProperty(key);
+  if (had) return { privateReply: { commentId, messageId: had.split(' ')[1] || null, existing: true } };
   const r = metaPost_(`/${c.pageId}/messages`, {
     recipient: JSON.stringify({ comment_id: commentId }), message: JSON.stringify({ text }), access_token: c.token,
   });
-  sent[commentId] = r.message_id || 'sent';
-  const ids = Object.keys(sent);
-  ids.slice(0, Math.max(0, ids.length - 3000)).forEach((k) => { delete sent[k]; }); // keep the newest 3,000
-  p.setProperty(key, JSON.stringify(sent));
-  return { privateReply: { commentId, messageId: sent[commentId], existing: false } };
+  p.setProperty(key, `${now} ${r.message_id || ''}`);
+  return { privateReply: { commentId, messageId: r.message_id || null, existing: false } };
 }
 
 // ---- src/instagram.js ----
