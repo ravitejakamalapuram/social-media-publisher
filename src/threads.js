@@ -78,7 +78,7 @@ const Threads = {
       : threadsGet_(`/${c.userId}/threads`, { fields: 'id,permalink,text', limit: 15, access_token: c.token }).data || [];
     const out = [];
     posts.forEach((m) => {
-      const all = threadsGet_(`/${encodeURIComponent(m.id)}/conversation`, { fields: 'id,text,username,timestamp,permalink,replied_to', access_token: c.token }).data || [];
+      const all = threadsGet_(`/${encodeURIComponent(m.id)}/conversation`, { fields: 'id,text,username,timestamp,permalink,replied_to', limit: 100, access_token: c.token }).data || [];
       const parent = (x) => x.replied_to && x.replied_to.id;
       all.filter((x) => x.username !== me && parent(x) === m.id).forEach((x) => {
         out.push({
@@ -99,7 +99,7 @@ const Threads = {
     if (len > Threads.limits.text) throw new ApiError('invalid', `text is ${len} characters (emojis count as their UTF-8 bytes); the limit is ${Threads.limits.text}`);
     const me = threadsGet_('/me', { fields: 'username', access_token: c.token }).username;
     const id = encodeURIComponent(commentId);
-    const mine = (threadsGet_(`/${id}/replies`, { fields: 'id,text,username', access_token: c.token }).data || []).find((x) => x.username === me && x.text === text);
+    const mine = (threadsGet_(`/${id}/replies`, { fields: 'id,text,username', limit: 100, access_token: c.token }).data || []).find((x) => x.username === me && x.text === text);
     const made = mine || threadsPost_(`/${c.userId}/threads_publish`, { creation_id: threadsPost_(`/${c.userId}/threads`, { media_type: 'TEXT', text, reply_to_id: commentId, access_token: c.token }).id, access_token: c.token });
     return { reply: { id: made.id, commentId, text, existing: !!mine } };
   },
