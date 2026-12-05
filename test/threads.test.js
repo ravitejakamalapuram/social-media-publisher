@@ -79,3 +79,23 @@ test('threads: stats and not-connected errors', () => {
   assert.equal(none.call('GET', { action: 'channel', token: none.admin, platform: 'threads' }).error.code, 'not_connected');
   assert.equal(post(t, { account: 'second' }).error.code, 'not_connected');
 });
+
+test('threads: lists replies from others minus our own, and replies once', () => {
+  const t = setup();
+  t.google.th = { containers: {}, published: [], refreshed: 0, convo: [
+    { id: 'r1', text: 'Nice!', username: 'pat', timestamp: '2026-12-05T01:00:00+0000', permalink: 'https://www.threads.net/@pat/post/r1', replied_to: { id: 'tm1' } },
+    { id: 'r2', text: 'Why?', username: 'sam', timestamp: '2026-12-05T02:00:00+0000', replied_to: { id: 'tm1' } },
+    { id: 'r3', text: 'Thanks!', username: 'howto', timestamp: '2026-12-05T03:00:00+0000', replied_to: { id: 'r1' } },
+    { id: 'r4', text: 'own post reply', username: 'howto', timestamp: '2026-12-05T04:00:00+0000', replied_to: { id: 'tm1' } },
+  ] };
+  const r = t.call('GET', { action: 'comments', token: t.admin, platform: 'threads' });
+  assert.deepEqual(r.comments.map((c) => [c.id, c.author, c.replied, c.videoTitle]), [['r2', 'sam', false, 'Tides'], ['r1', 'pat', true, 'Tides']]);
+  const a = t.call('POST', { action: 'reply', token: t.admin, platform: 'threads', commentId: 'r2', text: 'Good question!' });
+  assert.equal(a.reply.existing, false);
+  assert.equal(t.google.th.containers.tc1.params.reply_to_id, 'r2');
+  assert.equal(t.google.th.containers.tc1.params.media_type, 'TEXT');
+  const b = t.call('POST', { action: 'reply', token: t.admin, platform: 'threads', commentId: 'r2', text: 'Good question!' });
+  assert.equal(b.reply.existing, true);
+  assert.equal(t.google.th.published.length, 1);
+  assert.match(t.call('POST', { action: 'reply', token: t.admin, platform: 'threads', commentId: 'r2', text: 'a'.repeat(501) }).error.message, /501 characters/);
+});

@@ -156,7 +156,14 @@ function fakeThreads(g, u, m, p) {
     th.fail = false;
     return res(200, { id });
   }
-  if (parts[1] === 'threads_publish') { const id = `tm${th.published.length + 1}`; th.published.push(q.get('creation_id')); return res(200, { id }); }
+  if (parts[1] === 'threads_publish') {
+    const id = `tm${th.published.length + 1}`; th.published.push(q.get('creation_id'));
+    const k = (th.containers[q.get('creation_id')] || {}).params || {};
+    if (k.reply_to_id) (th.convo = th.convo || []).push({ id, text: k.text, username: 'howto', replied_to: { id: k.reply_to_id } });
+    return res(200, { id });
+  }
+  if (parts[1] === 'conversation') return res(200, { data: th.convo || [] });
+  if (parts[1] === 'replies') return res(200, { data: (th.convo || []).filter((x) => x.replied_to.id === parts[0]) });
   if (parts[1] === 'threads') return res(200, { data: [{ id: 'tm1', permalink: 'https://www.threads.net/@howto/post/A', text: 'Tides\nmore', timestamp: '2026-11-26T00:00:00+0000' }] });
   if (parts[1] === 'threads_insights') return res(200, { data: [{ name: 'followers_count', total_value: { value: 12 } }] });
   if (parts[1] === 'insights') return res(200, { data: ['views', 'likes', 'replies', 'reposts', 'quotes', 'shares'].map((name, i) => ({ name, values: [{ value: 10 - i }] })) });

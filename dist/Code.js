@@ -1797,7 +1797,7 @@ function linkedInCallback(req) {
 
 const THREADS = 'https://graph.threads.net';
 const THREADS_GRAPH = `${THREADS}/v1.0`;
-const THREADS_SCOPES = ['threads_basic', 'threads_content_publish', 'threads_manage_insights'];
+const THREADS_SCOPES = ['threads_basic', 'threads_content_publish', 'threads_manage_insights', 'threads_read_replies', 'threads_manage_replies'];
 const THREADS_DAY_MS = 24 * 3600 * 1000;
 let THREADS_POLL_MS = 40 * 1000;
 let THREADS_PROCESS_MS = 20 * 60 * 1000;
@@ -1848,6 +1848,43 @@ const Threads = {
         comments: num(ins[i], 'replies'), reposts: num(ins[i], 'reposts'), quotes: num(ins[i], 'quotes'), shares: num(ins[i], 'shares'),
       })),
     };
+  },
+
+  /**
+   * Newest replies from other people directly under the newest posts, with whether the profile answered them
+   * (needs threads_read_replies). With videoId, that one post only.
+   */
+  comments(limit, videoId) {
+    const c = threadsConfig_();
+    const me = threadsGet_('/me', { fields: 'username', access_token: c.token }).username;
+    const posts = videoId ? [Object.assign({ id: videoId }, threadsGet_(`/${encodeURIComponent(videoId)}`, { fields: 'permalink,text', access_token: c.token }))]
+      : threadsGet_(`/${c.userId}/threads`, { fields: 'id,permalink,text', limit: 15, access_token: c.token }).data || [];
+    const out = [];
+    posts.forEach((m) => {
+      const all = threadsGet_(`/${encodeURIComponent(m.id)}/conversation`, { fields: 'id,text,username,timestamp,permalink,replied_to', access_token: c.token }).data || [];
+      const parent = (x) => x.replied_to && x.replied_to.id;
+      all.filter((x) => x.username !== me && parent(x) === m.id).forEach((x) => {
+        out.push({
+          id: x.id, author: x.username, text: x.text, at: x.timestamp, likes: 0, videoId: m.id, videoTitle: firstLine_(m.text),
+          url: x.permalink || m.permalink, replies: all.filter((y) => parent(y) === x.id).length,
+          replied: all.some((y) => y.username === me && parent(y) === x.id),
+        });
+      });
+    });
+    out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    return { comments: out.slice(0, limit) };
+  },
+
+  /** Replies to a reply (needs threads_manage_replies). Sending the same text again returns the first reply instead of posting twice. */
+  reply(commentId, text) {
+    const c = threadsConfig_();
+    const len = threadsLength_(text);
+    if (len > Threads.limits.text) throw new ApiError('invalid', `text is ${len} characters (emojis count as their UTF-8 bytes); the limit is ${Threads.limits.text}`);
+    const me = threadsGet_('/me', { fields: 'username', access_token: c.token }).username;
+    const id = encodeURIComponent(commentId);
+    const mine = (threadsGet_(`/${id}/replies`, { fields: 'id,text,username', access_token: c.token }).data || []).find((x) => x.username === me && x.text === text);
+    const made = mine || threadsPost_(`/${c.userId}/threads_publish`, { creation_id: threadsPost_(`/${c.userId}/threads`, { media_type: 'TEXT', text, reply_to_id: commentId, access_token: c.token }).id, access_token: c.token });
+    return { reply: { id: made.id, commentId, text, existing: !!mine } };
   },
 
   whoami() {
