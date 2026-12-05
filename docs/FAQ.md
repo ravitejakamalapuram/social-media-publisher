@@ -224,13 +224,13 @@ Each platform's limits are in its adapter (`limits` in `src/<platform>.js`), and
 MP4 or MOV, up to 5 minutes and 1 GB. Text is up to 500 characters, and emojis count as their UTF-8 bytes (most take 4), so a post with emojis fits fewer letters. Text over that is refused. Only the first hashtag counts: Threads turns it into the post's topic tag, so use one.
 
 ### How do I connect Threads?
-In the Meta developer app, add the "Access the Threads API" use case with `threads_basic`, `threads_content_publish` and `threads_manage_insights`, put `https://script.google.com/macros/d/<script id>/usercallback` in its Redirect Callback URLs, and add the Threads profile as a Threads tester (accept the invite in the Threads app or on threads.net, Settings, Account, Website permissions). Set the Script Properties `THREADS_APP_ID` and `THREADS_APP_SECRET` from the use case's settings (they differ from `META_APP_ID`). Then run `connectThreads` in the editor (or call the `connectThreads` action), open the link signed in to the profile and press Allow. For an extra profile, set `THREADS_CONNECT_ACCOUNT` and run `connectThreadsAccount`.
+In the Meta developer app, add the "Access the Threads API" use case with `threads_basic`, `threads_content_publish`, `threads_manage_insights`, `threads_read_replies` and `threads_manage_replies`, put `https://script.google.com/macros/d/<script id>/usercallback` in its Redirect Callback URLs, and add the Threads profile as a Threads tester (accept the invite in the Threads app or on threads.net, Settings, Account, Website permissions). Set the Script Properties `THREADS_APP_ID` and `THREADS_APP_SECRET` from the use case's settings (they differ from `META_APP_ID`). Then run `connectThreads` in the editor (or call the `connectThreads` action), open the link signed in to the profile and press Allow. For an extra profile, set `THREADS_CONNECT_ACCOUNT` and run `connectThreadsAccount`.
 
 ### Does the Threads sign-in run out?
 A Threads token lasts 60 days. The publisher renews it by itself whenever it posts or reads stats and the token has under 50 days left, so a profile used at least every few weeks never needs signing in again. If it does run out, posts fail with `not_connected` until `connectThreads` is run again. `{"action":"channel","platform":"threads"}` shows `tokenExpiresAt`.
 
 ### Can I read Threads stats?
-Yes. `{"action":"stats","platform":"threads"}` returns `followers` and the newest posts with `views`, `likes`, `comments` (replies), `reposts`, `quotes` and `shares`. Comments and replies through the API are not built yet.
+Yes. `{"action":"stats","platform":"threads"}` returns `followers` and the newest posts with `views`, `likes`, `comments` (replies), `reposts`, `quotes` and `shares`. `{"action":"comments","platform":"threads"}` lists replies from other people under the newest posts (with `replied`), and `reply` answers one; both need `threads_read_replies` and `threads_manage_replies`, so a profile connected before they were added must run `connectThreads` again.
 
 ---
 
