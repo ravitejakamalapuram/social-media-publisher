@@ -48,7 +48,7 @@ class Jobs(unittest.TestCase):
     def test_job_times_come_from_the_inbox_settings_else_the_defaults(self):
         self.assertEqual(stats.jobs({}), stats.JOBS)
         got = stats.jobs({'Studio publisher': {'statsTime': ['07:10'], 'learnDay': 'tue', 'learnTime': []}})
-        self.assertEqual(got, [{'workflow': 'stats.yml', 'time': '07:10'}, {'workflow': 'learn.yml', 'time': '09:11', 'day': 'tue'}])
+        self.assertEqual(got, [{'workflow': 'stats.yml', 'time': '07:10'}, {'workflow': 'learn.yml', 'time': '09:11', 'day': 'tue', 'repo': stats.LEARN_REPO}])
 
 
 class Breakouts(unittest.TestCase):

@@ -39,7 +39,9 @@ except Exception:  # a bad plan must not stop the stats run
     TIMES = []
 
 # Workflows here that the Inbox timer starts on time (IST), because GitHub's own schedule runs hours late.
-JOBS = [{'workflow': 'stats.yml', 'time': '06:53'}, {'workflow': 'learn.yml', 'time': '09:11', 'day': 'mon'}]
+# learn.yml (the weekly How To Hero report) lives in the studio repo, so that job names its repo; the Inbox must support that.
+LEARN_REPO = 'ravitejakamalapuram/howtohero-studio'
+JOBS = [{'workflow': 'stats.yml', 'time': '06:53'}, {'workflow': 'learn.yml', 'time': '09:11', 'day': 'mon', 'repo': LEARN_REPO}]
 
 
 def jobs(settings):
@@ -47,7 +49,7 @@ def jobs(settings):
     st = (settings or {}).get('Studio publisher') or {}
     first = lambda v, d: v[0] if isinstance(v, list) and v else d
     return [{'workflow': 'stats.yml', 'time': first(st.get('statsTime'), JOBS[0]['time'])},
-            {'workflow': 'learn.yml', 'time': first(st.get('learnTime'), JOBS[1]['time']), 'day': st.get('learnDay') or JOBS[1]['day']}]
+            {'workflow': 'learn.yml', 'time': first(st.get('learnTime'), JOBS[1]['time']), 'day': st.get('learnDay') or JOBS[1]['day'], 'repo': LEARN_REPO}]
 
 
 # How a video was watched, as Social Media Publisher returns it: Instagram's skip rate, watch time, shares and saves,
