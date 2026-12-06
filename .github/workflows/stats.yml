@@ -1,0 +1,22 @@
+# COPY made for the move out of howtohero-studio (stage 3). Manual runs only. Do NOT run stats or publish here before the
+# cut-over: stats registers this repo with the Inbox as the publish repo, and a run of publish posts for real.
+# Sends every Inbox channel's followers, likes and views to the Inbox Channels page once a day (see publisher/stats.py).
+# Uses the same repository secrets as publish.yml. Read-only on the social accounts.
+name: stats
+# NOT SCHEDULED HERE until the cut-over: the Inbox starts it (JOBS in scheduler/publisher/stats.py).
+on:
+  workflow_dispatch:
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B -m unittest scheduler/publisher/test_stats.py
+      - run: python3 -B scheduler/publisher/stats.py
+        env:
+          INBOX_URL: ${{ secrets.INBOX_URL }}
+          INBOX_TOKEN: ${{ secrets.INBOX_TOKEN }}
+          SOCIAL_URL: ${{ secrets.SOCIAL_URL }}
+          SOCIAL_TOKEN: ${{ secrets.SOCIAL_TOKEN }}
+          PLATFORMS: instagram,facebook,youtube

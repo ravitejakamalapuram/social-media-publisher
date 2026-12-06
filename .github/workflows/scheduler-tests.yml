@@ -1,0 +1,18 @@
+# Unit tests for the scheduler (scheduler/publisher): no network, no secrets, on every change to it.
+name: scheduler-tests
+on:
+  push:
+    paths: ['scheduler/**']
+  pull_request:
+    paths: ['scheduler/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest scheduler/publisher/test_publish.py scheduler/publisher/test_lanes.py scheduler/publisher/test_engine.py scheduler/publisher/test_stats.py scheduler/publisher/test_dms.py
