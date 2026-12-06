@@ -1,5 +1,7 @@
 # social-media-publisher
 
+This is the **posting service**: it holds the sign-ins and talks to each platform. It never decides what to post or when; the scheduler for that is `publisher/` in howtohero-studio.
+
 Post videos to social platforms from one API call, with no browser. Put the video in Google Drive, send the title, description, tags, thumbnail, captions, playlist and publish time, and Social Media Publisher does the rest. It runs free on your Google account, with nothing to host. It posts to YouTube, Instagram Reels, Facebook Page Reels, Threads and LinkedIn.
 
 ```
