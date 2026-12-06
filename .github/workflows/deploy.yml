@@ -3,9 +3,12 @@ name: deploy
 # (src/deploy.js). The script's hourly self-update stays on as the fallback, so a failed call here only delays
 # a deploy by up to an hour; it never takes the app down.
 # Needs two repository secrets: PUBLISHER_URL (the web app /exec URL) and PUBLISHER_ADMIN_TOKEN (an admin token).
+# Only changes to the posting service itself (src/ and the bundled dist/Code.js it deploys) trigger a deploy, so
+# files for other things in this repo, such as scheduler/, never redeploy the live app.
 on:
   push:
     branches: [main]
+    paths: ['src/**', 'dist/**', '.github/workflows/deploy.yml']
   workflow_dispatch:
 concurrency: deploy
 permissions: {}
