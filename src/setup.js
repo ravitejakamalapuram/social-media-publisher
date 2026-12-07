@@ -54,6 +54,11 @@ function createTokenForClaude() {
   replaceToken_('claude', false);
 }
 
+/** Issues (or replaces) the token the GitHub scheduler jobs use (secret SOCIAL_TOKEN in this repo). Separate from "claude", so making it breaks nothing else. */
+function createTokenForScheduler() {
+  replaceToken_('scheduler', false);
+}
+
 /** Issues (or replaces) the admin token the GitHub deploy Action uses (secret PUBLISHER_ADMIN_TOKEN). */
 function createTokenForGitHub() {
   replaceToken_('github-deploy', true);

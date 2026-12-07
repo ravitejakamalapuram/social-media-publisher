@@ -301,4 +301,4 @@ The code, `dist/Code.js` and the two time triggers (`runQueue` every 5 minutes, 
 5. **The Sheet** (post history) is state: copy it before you move.
 
 ### How do I get a token for a new app?
-An admin calls `createToken` with a `name`. The token is shown once. In the editor, `createTokenForClaude` makes the token for Claude's jobs.
+An admin calls `createToken` with a `name`. The token is shown once. In the editor, `createTokenForClaude` makes the token for Claude's jobs, and `createTokenForScheduler` the one for the GitHub scheduler jobs (secret `SOCIAL_TOKEN`).
