@@ -1,0 +1,26 @@
+# COPY made for the move out of howtohero-studio (stage 3). Manual runs only. Do NOT run stats or publish here before the
+# cut-over: stats registers this repo with the Inbox as the publish repo, and a run of publish posts for real.
+# Posts approved comment replies (scheduler/publisher/replies.py --post-only). The Inbox starts it the moment a reply is
+# approved, so a viewer gets the answer within minutes instead of at the next publish run. publish.yml still runs
+# replies.py too, which also pulls new comments. Each reply is claimed in the Inbox before it is posted, so the two
+# never post the same reply twice.
+name: replies
+on:
+  workflow_dispatch:
+concurrency: replies  # one running, one waiting: the waiting run posts every reply approved meanwhile
+permissions:
+  contents: read
+jobs:
+  replies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -u scheduler/publisher/replies.py --post-only
+        env:
+          INBOX_URL: ${{ secrets.INBOX_URL }}
+          INBOX_TOKEN: ${{ secrets.INBOX_TOKEN }}
+          SOCIAL_URL: ${{ secrets.SOCIAL_URL }}
+          SOCIAL_TOKEN: ${{ secrets.SOCIAL_TOKEN }}

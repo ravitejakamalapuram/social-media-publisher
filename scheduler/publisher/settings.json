@@ -1,0 +1,159 @@
+{
+  "_about": "The rules the owner can tune in the Inbox (Settings, Publishing rules). publish.py and stats.py send this list to the Inbox (declareSettings) on every run and read the owner's values back from channelConfig.settings; the defaults here are what runs when nothing is set. Keys map to the constants in publish.py and stats.py (see SETTINGS_MAP there). info entries are read-only: timers that live outside the Inbox, shown so the whole schedule is in one place.",
+  "Studio publisher": [
+    {
+      "key": "waitMinutes",
+      "section": "Run waits",
+      "label": "Wait for an upload to finish",
+      "type": "int",
+      "default": 15,
+      "min": 3,
+      "max": 15,
+      "unit": "min",
+      "help": "How long a run waits for one platform's upload before it moves on; the next run picks it up. Capped at today's 15 so the whole run fits in GitHub's 60 minutes."
+    },
+    {
+      "key": "engineWaitMinutes",
+      "section": "Run waits",
+      "label": "Wait per series post (Anaadi)",
+      "type": "int",
+      "default": 4,
+      "min": 1,
+      "max": 6,
+      "unit": "min",
+      "help": "Per post in the series engine; a post still running is picked up by the next run."
+    },
+    {
+      "key": "igSeriesWaitMinutes",
+      "section": "Run waits",
+      "label": "Wait per Instagram series post",
+      "type": "int",
+      "default": 5,
+      "min": 1,
+      "max": 6,
+      "unit": "min"
+    },
+    {
+      "key": "maxRetries",
+      "section": "Failures",
+      "label": "Retries per platform in one run",
+      "type": "int",
+      "default": 2,
+      "min": 0,
+      "max": 5,
+      "unit": "tries"
+    },
+    {
+      "key": "maxRuns",
+      "section": "Failures",
+      "label": "Failed runs before giving up on a platform",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "unit": "runs",
+      "help": "After this many failed runs the video stops trying that platform and the card says why."
+    },
+    {
+      "key": "lateHours",
+      "section": "Alerts",
+      "label": "Stuck alert: nothing posted for",
+      "type": "int",
+      "default": 24,
+      "min": 6,
+      "max": 96,
+      "unit": "hours",
+      "help": "A channel with overdue videos that has posted nothing for this long gets a to-do in the Inbox."
+    },
+    {
+      "key": "breakoutRatio",
+      "section": "Alerts",
+      "label": "Breakout: views above usual by",
+      "type": "int",
+      "default": 5,
+      "min": 2,
+      "max": 50,
+      "unit": "times",
+      "help": "A video posted in the last 3 days with this many times its channel's usual views (median of its other videos from the last 28 days) gets a to-do, and the morning manager run drafts 3 follow-ups."
+    },
+    {
+      "key": "breakoutMinViews",
+      "section": "Alerts",
+      "label": "Breakout: at least",
+      "type": "int",
+      "default": 1000,
+      "min": 100,
+      "max": 1000000,
+      "unit": "views",
+      "help": "Below this a video is not a breakout, however small the channel's usual views are."
+    },
+    {
+      "key": "statsTime",
+      "section": "Jobs",
+      "label": "Daily stats run",
+      "type": "times",
+      "default": [
+        "06:53"
+      ],
+      "help": "When the Inbox starts stats.yml (followers, views, publish times). One time. Takes effect after the next stats run sends it."
+    },
+    {
+      "key": "learnDay",
+      "section": "Jobs",
+      "label": "Weekly learning run: day",
+      "type": "choice",
+      "default": "mon",
+      "choices": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ]
+    },
+    {
+      "key": "learnTime",
+      "section": "Jobs",
+      "label": "Weekly learning run: time",
+      "type": "times",
+      "default": [
+        "09:11"
+      ],
+      "help": "One time."
+    },
+    {
+      "key": "runTimeout",
+      "type": "info",
+      "section": "Fixed",
+      "label": "Publish run time limit",
+      "value": "60 minutes",
+      "where": "GitHub, publish.yml timeout-minutes in howtohero-studio."
+    },
+    {
+      "key": "statsFallback",
+      "type": "info",
+      "section": "Fixed",
+      "label": "Stats fallback schedule",
+      "value": "Daily 06:53 IST",
+      "where": "GitHub cron in stats.yml, in case the Inbox timer misses a day."
+    },
+    {
+      "key": "buildRuns",
+      "type": "info",
+      "section": "Fixed",
+      "label": "How To Hero build and scout runs",
+      "value": "On approve, plus daily",
+      "where": "Scheduled Claude runs (claude.ai, Routines). Approving an idea starts a build at most once per the Inbox's build-on-approve gap."
+    },
+    {
+      "key": "growthTodos",
+      "type": "info",
+      "section": "Fixed",
+      "label": "Daily growth to-dos",
+      "value": "Daily 07:17 IST",
+      "where": "A scheduled Claude run (claude.ai, Routines)."
+    }
+  ]
+}

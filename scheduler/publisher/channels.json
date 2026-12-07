@@ -1,0 +1,18 @@
+{
+  "_about": "The channels this publisher posts one video at a time, by their Inbox app name (data.app). An approved video whose app is not listed here (and is not a serialized channel in platforms/youtube.json) is never posted. Where each channel posts comes from post_to in the Inbox Channel config; only the default channel falls back to PLATFORMS when that is empty. follow ends the caption when a card has none of its own; youtube holds that channel's upload settings (categoryId, madeForKids, optional tags and language for every upload, and optional playlists: the playlist a video joins by its kind, 'news' or 'default', unless its card names one in data.playlist). collaborators (Instagram usernames, up to 3) get a Collab invite on each new Reel; youtube.crossLink is a line added to each new YouTube description that points to a sister channel. time (IST, HH:MM) is when its videos go out each day, or times (a list) for several a day; without either, 19:30. News ignores both. These are only defaults: the owner sets the times on the channel's card in Inbox Settings, Publishing rules (Post times), and those win. A post_times cell left in the Inbox Channel config is the card's default.",
+  "How To Hero": {
+    "default": true,
+    "follow": "Follow @howtohero.official #shorts",
+    "times": ["19:30"],
+    "carousel": {"_about": "Instagram carousel pilot (owner, 29 Nov 2026): 2 a week for 4 weeks, made from posted videos' own frames by pipeline2/carousel.mjs; the first publish run at or after time (IST) on each day posts one. None start on or after until. Judged on saves and shares per 1,000 views against Reels (learn.py).", "days": ["Wed", "Sat"], "time": "13:00", "until": "2026-12-27"},
+    "youtube": {"categoryId": 28, "madeForKids": false, "playlists": {"news": "Science and Tech News, Explained", "default": "How Things Work"}}
+  },
+  "Chinni Slokalu": {
+    "time": "18:30",
+    "follow": "Follow @chinnislokalu for a new sloka every day 🪔",
+    "collaborators": ["anaadikatha"],
+    "youtube": {"categoryId": 27, "madeForKids": false, "language": "te",
+      "crossLink": "🕉️ అనాది: అన్ని వయసుల వారికి పురాణ కథలు · Telugu mythology stories: https://www.youtube.com/@AnaadiKatha",
+      "tags": ["Chinni Slokalu", "Telugu slokas for kids", "slokas for kids", "Sanskrit slokas", "kids devotional songs", "shlokas for children", "Telugu bhakti", "sing along"]}
+  }
+}
