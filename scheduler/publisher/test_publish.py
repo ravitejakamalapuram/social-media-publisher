@@ -1242,12 +1242,14 @@ class HoldForSlotTest(unittest.TestCase):
         self.assertIsNone(publish.next_slot(self.utc('14:05'), ['19:30'], 20 * 60), 'a late run does not wait')
         # across midnight IST
         self.assertEqual(publish.next_slot(self.utc('18:25'), ['00:00'], 20 * 60), self.utc('18:30'))
+        # two times close together: one run plans for the later one
+        self.assertEqual(publish.next_slot(self.utc('13:45'), ['19:20', '19:30'], 20 * 60), self.utc('14:00'))
 
     def test_hold_waits_until_the_send_lead_then_plans_for_the_time(self):
         import datetime as dt
         slept, real = [], dt.datetime.now(dt.timezone.utc)
         start = real
-        publish.SEND_LEAD = 5 * 60
+        saved, publish.SEND_LEAD = publish.SEND_LEAD, 5 * 60
         t = (start + dt.timedelta(minutes=15)).astimezone(publish.IST).strftime('%H:%M')
         try:
             at = publish.hold_for_slot([t], sleep=slept.append)
@@ -1256,6 +1258,7 @@ class HoldForSlotTest(unittest.TestCase):
             self.assertAlmostEqual((publish.utcnow() - dt.datetime.now(dt.timezone.utc)).total_seconds(), (at - dt.datetime.now(dt.timezone.utc)).total_seconds(), delta=1)
         finally:
             publish.SHIFT = dt.timedelta(0)
+            publish.SEND_LEAD = saved
 
     def test_hold_never_raises(self):
         import datetime as dt

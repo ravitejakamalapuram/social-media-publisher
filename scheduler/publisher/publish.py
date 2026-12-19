@@ -215,12 +215,13 @@ def utcnow():
 
 
 def next_slot(now, times, horizon):
-    """The first of times (IST, HH:MM) after now and at most horizon seconds ahead, else None."""
+    """The last of times (IST, HH:MM) after now and at most horizon seconds ahead, else None. The last, so two times close
+    together are both served by one run that plans for the later one."""
     t = now.astimezone(IST)
     ahead = [at for hm in times for d in (0, 1)
              for at in [dt.datetime.combine(t.date() + dt.timedelta(days=d), dt.time.fromisoformat(hm), IST)]
              if 0 < (at - now).total_seconds() <= horizon]
-    return min(ahead) if ahead else None
+    return max(ahead) if ahead else None
 
 
 def hold_for_slot(times=None, sleep=time.sleep):
@@ -1709,7 +1710,6 @@ def run_carousel_(now=None):
 
 
 def run():
-    started = utcnow()  # the engine plans for the slot this run was started for
     try:
         apply_settings()
     except Exception as e:  # a settings problem never stops a post: the defaults stay
@@ -1723,6 +1723,7 @@ def run():
         return 0
     if not (ITEM_ID or POST_NOW or DRY):
         hold_for_slot()
+    started = utcnow()  # the engine plans for the slot this run was started for (after any wait for a post time)
     series_failed = 0
     if not ITEM_ID:
         for name in SERIES:
