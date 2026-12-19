@@ -49,6 +49,8 @@ import switches
 WAIT_SECONDS = 15 * 60
 MAX_RETRIES = 2  # retries per platform within one run
 MAX_RUNS = 3  # runs a platform may fail before the publisher gives up on it
+SEND_LEAD = 5 * 60  # seconds before a post time that its posts are sent, so they are live at the time (setting sendLeadMinutes)
+HOLD_MAX = 20 * 60  # a run started this early (the Inbox starts it 15 minutes ahead) waits for the next post time
 DRY = '--dry-run' in sys.argv
 ITEM_ID = os.environ.get('ITEM_ID', '').strip()
 POST_NOW = os.environ.get('POST_NOW') == 'true'
@@ -106,7 +108,7 @@ SETTINGS_MAP = {
     ('How To Hero · News', 'newsMaxHours'): ('NEWS_MAX_HOURS', 1), ('How To Hero', 'spacePerDay'): ('SPACE_PER_DAY', 1),
     ('Studio publisher', 'waitMinutes'): ('WAIT_SECONDS', 60), ('Studio publisher', 'engineWaitMinutes'): ('ENGINE_WAIT', 60),
     ('Studio publisher', 'igSeriesWaitMinutes'): ('IG_SERIES_WAIT', 60), ('Studio publisher', 'maxRetries'): ('MAX_RETRIES', 1),
-    ('Studio publisher', 'maxRuns'): ('MAX_RUNS', 1), ('Studio publisher', 'lateHours'): ('LATE_HOURS', 1),
+    ('Studio publisher', 'sendLeadMinutes'): ('SEND_LEAD', 60), ('Studio publisher', 'maxRuns'): ('MAX_RUNS', 1), ('Studio publisher', 'lateHours'): ('LATE_HOURS', 1),
 }
 SETTINGS = {}  # {app: {key: value}} as the Inbox answered, after apply_settings()
 
@@ -204,6 +206,47 @@ def when(item):
 
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+SHIFT = dt.timedelta(0)  # how far the run's plan clock runs ahead of the real one (hold_for_slot)
+
+
+def utcnow():
+    """The time posts are planned for: the real time, plus SHIFT when the run started early for a post time."""
+    return dt.datetime.now(dt.timezone.utc) + SHIFT
+
+
+def next_slot(now, times, horizon):
+    """The last of times (IST, HH:MM) after now and at most horizon seconds ahead, else None. The last, so two times close
+    together are both served by one run that plans for the later one."""
+    t = now.astimezone(IST)
+    ahead = [at for hm in times for d in (0, 1)
+             for at in [dt.datetime.combine(t.date() + dt.timedelta(days=d), dt.time.fromisoformat(hm), IST)]
+             if 0 < (at - now).total_seconds() <= horizon]
+    return max(ahead) if ahead else None
+
+
+def hold_for_slot(times=None, sleep=time.sleep):
+    """The Inbox starts a run 15 minutes before a post time, so timer lag and start-up never make a post late. The run
+    waits here until SEND_LEAD before the time (the uploads take about that long), then plans as if it were the time
+    (SHIFT). A run started late, or not near a post time, does not wait. Never stops a post: any problem skips the wait."""
+    global SHIFT
+    try:
+        if times is None:
+            times = pipelines.wake_times(pipeline_ctx(), pipelines.patch_plan(lanes.load()))
+        now = dt.datetime.now(dt.timezone.utc)
+        at = next_slot(now, times, HOLD_MAX)
+        if not at:
+            return None
+        wait = (at - now).total_seconds() - SEND_LEAD
+        if wait > 0:
+            print(f'holding {int(wait)} s for the {at.astimezone(IST):%H:%M} IST post time')
+            sleep(wait)
+        SHIFT = at - dt.datetime.now(dt.timezone.utc)
+        return at
+    except Exception as e:
+        print(f'not holding for a post time: {e}')
+        return None
+
+
 DAILY_SLOT = '19:30'  # a channel's daily posting time when channels.json gives it no "time" or "times"
 
 
@@ -267,7 +310,7 @@ def slot_unslotted(items, now=None):
     with the card that held it."""
     if POST_NOW or DRY:
         return
-    now = (now or dt.datetime.now(IST)).astimezone(IST)
+    now = (now or utcnow()).astimezone(IST)
     today, window = now.date(), occasion_window()
     weekdays = bool(pipelines.OWN.get((APP, 'occasionWeekdays'), True))
     todo = [i for i in items if when(i) is None and not is_news(i)]
@@ -388,7 +431,7 @@ def is_space(i):
 
 
 def due_items():
-    now = dt.datetime.now(dt.timezone.utc)
+    now = utcnow()
     if ITEM_ID:  # a manual run that names one video posts it now; a posted one gets its missing platforms
         items = inbox({'action': 'list', 'status': 'approved,posted', 'type': 'video', 'limit': 1000})['items']
         return [i for i in items if i['id'] == ITEM_ID and i.get('driveId') and mine(i)]
@@ -1073,7 +1116,7 @@ def run_series(name, group=''):
     ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
     hh, mm = map(int, cfg['timeIST'].split(':'))
     at = (last_at.astimezone(ist) + dt.timedelta(days=cfg['everyDays'])).replace(hour=hh, minute=mm, second=0, microsecond=0)
-    soon = dt.datetime.now(ist) + dt.timedelta(hours=1)
+    soon = utcnow().astimezone(ist) + dt.timedelta(hours=1)
     while at < soon:  # YouTube needs a future time; a gap in the bank pushes the next episode on
         at += dt.timedelta(days=cfg['everyDays'])
     meta = (data.get('meta') or {}).get('youtube') or {}
@@ -1132,7 +1175,7 @@ def run_planned_youtube(now=None):
     Posts to, as for the series), scheduled with YouTube's own publish time data.youtubeAt and the channel's upload
     settings from platforms/youtube.json. An upload already started is only followed up. A time already too close is
     not posted: the card gets a note. Returns 1 on a failed upload."""
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or utcnow()
     for item in planned_youtube_pick(inbox({'action': 'list', 'status': 'approved', 'type': 'video', 'limit': 1000})['items']):
         data, channel, key = dict(item['data']), series_name(item), f"{item['id']}-youtube"
         cfg = SERIES[channel]
@@ -1259,7 +1302,7 @@ def run_ig_series(name):
         print(f'{name} instagram: Instagram is not in its Posts to in the Inbox, so nothing is posted')
         return 0
     cfg['account'] = account
-    now = dt.datetime.now(dt.timezone.utc)
+    now = utcnow()
     every = [i for i in inbox({'action': 'list', 'status': 'posted', 'type': 'video', 'limit': 1000})['items']
              if series_name(i) == name]
     done = [dt.datetime.fromisoformat(i['data']['igPostedAt']) for i in every if (i.get('data') or {}).get('igPostedAt')
@@ -1352,7 +1395,7 @@ def planned_instagram_pick(items, now):
 def run_planned_instagram(now=None):
     """Posts one one-off special to its channel's Instagram account (Posts to in the Inbox, else platforms/instagram.json)
     once it is live on YouTube. It does not wait for the series' Instagram times and holds no episode back. 1 on a failure."""
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or utcnow()
     for item in planned_instagram_pick(inbox({'action': 'list', 'status': 'posted', 'type': 'video', 'limit': 1000})['items'], now):
         name = series_name(item)
         cfg = dict(IG_SERIES[name])
@@ -1417,7 +1460,7 @@ def engine_post(platform, account, item, data, cache):
 def run_engine(now=None):
     """Posts what the series engine (lanes.py, series.json) plans for the ENGINE_PLATFORMS lanes at this run.
     Every other lane still goes through run_series, run_ig_series and run_channel. Returns 1 on a failed post."""
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or utcnow()
     cfg = pipelines.patch_plan(lanes.load())
     items = inbox({'action': 'list', 'status': 'approved,posted', 'type': 'video', 'limit': 1000})['items']
     channels = inbox({'action': 'channelConfig'}).get('channels', {})
@@ -1520,7 +1563,7 @@ def close_late_alert(item_id):
 def late_alert(items):
     """Only for a real fault: videos are overdue and the channel has put nothing out for LATE_HOURS. A video that waits
     because the day's posts are used up is normal and gets no alert."""
-    now = dt.datetime.now(dt.timezone.utc)
+    now = utcnow()
     last = LAST_POST.get(APP)
     # Two hours' grace: with a queue (after a "Post next" too) each video posts about a day after its slot, and a run
     # that starts a few minutes later than yesterday's finished must not read as a fault.
@@ -1599,7 +1642,7 @@ def run_carousel_(now=None):
     account data.igAccount, caption data.ig; an approved 'file' item), else How To Hero's on the days in
     channels.json "carousel" (the 4-week pilot of 29 Nov 2026), made from a posted video's own frames
     (pipeline2/carousel.mjs, data.carousel = Drive ids in slide order). 1 if it failed."""
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or utcnow()
     item = planned_carousel_pick(inbox({'action': 'list', 'status': 'approved', 'type': 'file', 'limit': 1000})['items'], now)
     if not item:
         items = inbox({'action': 'list', 'status': 'posted', 'type': 'video', 'limit': 1000})['items']
@@ -1667,7 +1710,6 @@ def run_carousel_(now=None):
 
 
 def run():
-    started = dt.datetime.now(dt.timezone.utc)  # the engine plans for the slot this run was started for
     try:
         apply_settings()
     except Exception as e:  # a settings problem never stops a post: the defaults stay
@@ -1679,6 +1721,9 @@ def run():
         print(f'links not synced: {e}')
     if LINKS_ONLY:
         return 0
+    if not (ITEM_ID or POST_NOW or DRY):
+        hold_for_slot()
+    started = utcnow()  # the engine plans for the slot this run was started for (after any wait for a post time)
     series_failed = 0
     if not ITEM_ID:
         for name in SERIES:

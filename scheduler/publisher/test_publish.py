@@ -1226,6 +1226,46 @@ class Occasions(unittest.TestCase):
 
 
 
+class HoldForSlotTest(unittest.TestCase):
+    """The Inbox starts a run 15 minutes before a post time; the run waits, then plans as if it were the time."""
+    def utc(self, hm):
+        import datetime as dt
+        h, m = map(int, hm.split(':'))
+        return dt.datetime(2026, 12, 19, h, m, tzinfo=dt.timezone.utc)
+
+    def test_next_slot_is_the_first_time_within_the_horizon(self):
+        at = publish.next_slot(self.utc('14:45'), ['19:30', '13:00'], 20 * 60)  # 14:45 UTC = 20:15 IST
+        self.assertIsNone(at)
+        at = publish.next_slot(self.utc('13:45'), ['19:30'], 20 * 60)  # 19:15 IST, post time 19:30 IST
+        self.assertEqual(at, self.utc('14:00'))
+        self.assertIsNone(publish.next_slot(self.utc('14:00'), ['19:30'], 20 * 60), 'a run at the time itself does not wait')
+        self.assertIsNone(publish.next_slot(self.utc('14:05'), ['19:30'], 20 * 60), 'a late run does not wait')
+        # across midnight IST
+        self.assertEqual(publish.next_slot(self.utc('18:25'), ['00:00'], 20 * 60), self.utc('18:30'))
+        # two times close together: one run plans for the later one
+        self.assertEqual(publish.next_slot(self.utc('13:45'), ['19:20', '19:30'], 20 * 60), self.utc('14:00'))
+
+    def test_hold_waits_until_the_send_lead_then_plans_for_the_time(self):
+        import datetime as dt
+        slept, real = [], dt.datetime.now(dt.timezone.utc)
+        start = real
+        saved, publish.SEND_LEAD = publish.SEND_LEAD, 5 * 60
+        t = (start + dt.timedelta(minutes=15)).astimezone(publish.IST).strftime('%H:%M')
+        try:
+            at = publish.hold_for_slot([t], sleep=slept.append)
+            self.assertIsNotNone(at)
+            self.assertAlmostEqual(slept[0], 10 * 60 - start.second - start.microsecond / 1e6, delta=61)
+            self.assertAlmostEqual((publish.utcnow() - dt.datetime.now(dt.timezone.utc)).total_seconds(), (at - dt.datetime.now(dt.timezone.utc)).total_seconds(), delta=1)
+        finally:
+            publish.SHIFT = dt.timedelta(0)
+            publish.SEND_LEAD = saved
+
+    def test_hold_never_raises(self):
+        import datetime as dt
+        self.assertIsNone(publish.hold_for_slot(['not a time']))
+        self.assertEqual(publish.SHIFT, dt.timedelta(0))
+
+
 class CalendarLineTest(unittest.TestCase):
     def test_festival_calendar_line_fits_the_inbox_limit(self):
         """The Inbox refuses an info value over 200 characters, and with it Chinni Slokalu's whole Settings card."""

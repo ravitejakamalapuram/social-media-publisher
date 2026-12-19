@@ -44,6 +44,17 @@
       "unit": "tries"
     },
     {
+      "key": "sendLeadMinutes",
+      "section": "Run waits",
+      "label": "Send posts this long before the post time",
+      "type": "int",
+      "default": 5,
+      "min": 0,
+      "max": 10,
+      "unit": "min",
+      "help": "Uploads take a few minutes, so a post is sent this long before its time to be live at the time. The Inbox starts the run 15 minutes ahead and the run waits until then. 0 sends at the time itself."
+    },
+    {
       "key": "maxRuns",
       "section": "Failures",
       "label": "Failed runs before giving up on a platform",

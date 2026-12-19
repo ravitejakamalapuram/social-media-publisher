@@ -2364,6 +2364,29 @@ function runQueue() {
   return runQueue_();
 }
 
+/**
+ * Starts the queue about a minute from now, once: a job just added does not wait for the 5-minute trigger.
+ * The one-shot trigger runs runQueueSoon, which removes itself. Never throws: the 5-minute trigger is the fallback.
+ */
+function kickQueue_() {
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    if (triggers.some((t) => t.getHandlerFunction() === 'runQueueSoon')) return;
+    ScriptApp.newTrigger('runQueueSoon').timeBased().after(1000).create();
+  } catch (err) {
+    console.error(`kickQueue: ${err.message}`);
+  }
+}
+
+function runQueueSoon() {
+  try {
+    ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'runQueueSoon').forEach((t) => ScriptApp.deleteTrigger(t));
+  } catch (err) {
+    console.error(`runQueueSoon cleanup: ${err.message}`);
+  }
+  return runQueue_();
+}
+
 function runQueue_() {
   const p = props_();
   // Only one worker at a time. A crashed worker's claim runs out after 7 minutes.
@@ -2707,6 +2730,7 @@ function publish_(req, caller) {
       caller: caller.name, result: null, error: null, post, state: {},
     };
     insertJob_(job);
+    if (!job.notBefore) kickQueue_(); // a job that can start now does not wait for the 5-minute trigger
     return { job: presentJob_(job), existing: false };
   });
 }

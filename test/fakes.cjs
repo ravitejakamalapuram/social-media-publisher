@@ -279,9 +279,13 @@ function load() {
   const store = {};
   const cache = new Map();
   const google = fakeGoogle();
+  const triggers = [];
   const ctx = vm.createContext({
     console: { log() {}, error() {} },
     ScriptApp: {
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+      newTrigger: (fn) => { const t = { getHandlerFunction: () => fn }; const b = { timeBased: () => b, after: () => b, everyMinutes: () => b, create: () => { triggers.push(t); return t; } }; return b; },
       getOAuthToken: () => 'oauth',
       getScriptId: () => 'script1',
       getService: () => ({ getUrl: () => 'https://script.example/exec' }),
@@ -318,7 +322,7 @@ function load() {
     return JSON.parse(ctx[method === 'GET' ? 'doGet' : 'doPost'](e).body);
   };
   const run = (code) => vm.runInContext(code, ctx);
-  return { call, admin, google, sheet, run, store };
+  return { call, admin, google, sheet, run, store, triggers };
 }
 
 module.exports = { load };
