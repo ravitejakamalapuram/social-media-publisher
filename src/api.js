@@ -255,6 +255,7 @@ function publish_(req, caller) {
       caller: caller.name, result: null, error: null, post, state: {},
     };
     insertJob_(job);
+    if (!job.notBefore) kickQueue_(); // a job that can start now does not wait for the 5-minute trigger
     return { job: presentJob_(job), existing: false };
   });
 }

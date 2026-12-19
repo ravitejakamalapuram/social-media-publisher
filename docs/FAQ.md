@@ -20,7 +20,7 @@ Free Google services, so there is nothing to host:
 
 - A **Google Apps Script web app** is the API. It is one URL.
 - A **Google Sheet** named "Social Media Publisher" (or "Social Manager" if it was set up before the rename) keeps one row per job, so you can see what happened.
-- A **time trigger** runs the queue every 5 minutes.
+- A **time trigger** runs the queue every 5 minutes. A new `publish` job also starts the queue within about a minute (a one-shot trigger), so it does not wait for the next 5-minute run.
 
 ### Where is the code?
 In this repo. `src/` is the app, `test/` holds the tests, and `docs/` holds this FAQ.
@@ -134,7 +134,7 @@ Call `get` with the job `id` or your `key` every minute or so. `status` goes `qu
 Things that went wrong without stopping the post. A bad thumbnail, caption or playlist becomes a warning, and the video still goes up. Also, if YouTube set a different privacy than you asked for, it is a warning.
 
 ### How long does it take?
-The queue runs every 5 minutes. A Short takes under a minute to upload. A big video uploads in 20 MB parts (Facebook takes a Reel only in one request, up to 45 MB, because Reels refuse a part of the file; a bigger Reel fails at once with that reason, so send a smaller copy; a retried Facebook job measures the file again and starts a new Reel, so a replaced video or a part sent earlier does not block it; the whole file is sent as a Blob, because a byte array of tens of MB runs Apps Script out of memory), and if it runs out of time it carries on in the next run. Admins can call `run` to start right away.
+The queue runs every 5 minutes, and a new job that can start now starts it within about a minute. A Short takes under a minute to upload. A big video uploads in 20 MB parts (Facebook takes a Reel only in one request, up to 45 MB, because Reels refuse a part of the file; a bigger Reel fails at once with that reason, so send a smaller copy; a retried Facebook job measures the file again and starts a new Reel, so a replaced video or a part sent earlier does not block it; the whole file is sent as a Blob, because a byte array of tens of MB runs Apps Script out of memory), and if it runs out of time it carries on in the next run. Admins can call `run` to start right away.
 
 ### What if something fails?
 Network hiccups, and Meta errors that give no reason, are retried by themselves, up to 3 tries, 5 minutes apart. If YouTube's daily quota is used up, the job waits and tries again every hour. Anything else marks the job `failed` with the reason in `error`, starting with the step that failed (for example `upload step: ...`). Fix the cause and call `retry`: it continues from the failed step, so a finished upload is never repeated.

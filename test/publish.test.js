@@ -228,3 +228,15 @@ test('firstComment: a server error after the video is up is a warning, never a f
   assert.equal(job.status, 'done', JSON.stringify(job));
   assert.match(job.result.warnings.join(' '), /first comment/);
 });
+
+test('a new job starts the queue within a minute, once, and the one-shot trigger removes itself', () => {
+  const { call, admin, run, triggers } = setup();
+  const handlers = () => triggers.map((t) => t.getHandlerFunction());
+  assert.equal(call('POST', post({ token: admin, key: 'k1' })).ok, true);
+  assert.deepEqual(handlers(), ['runQueueSoon']);
+  assert.equal(call('POST', post({ token: admin, key: 'k2' })).ok, true); // a second job does not add a second trigger
+  assert.deepEqual(handlers(), ['runQueueSoon']);
+  assert.equal(call('POST', post({ token: admin, key: 'k1' })).existing, true); // a repeat of a key adds nothing
+  run('runQueueSoon()');
+  assert.deepEqual(handlers(), []);
+});
