@@ -154,6 +154,8 @@ def declare(ctx):
     out[PRIORITY] = [
         S('buildPaused', 'Build run', 'Pause all Anaadi builds', 'bool', bool(fb.get('paused', True)),
           help='On: the Anaadi build run makes no episode and fixes nothing. Turn it off to let it build, after the art is ready.'),
+        S('lightSfx', 'Build run', 'Light sound effects', 'bool', False,
+          help='On: new Anaadi episodes get a quiet whoosh on every cut and a soft boom on the hook, and the build run may add a fitting sound per scene. Off: built as before.'),
         S('buildMaxPerRun', 'Build run', 'Episodes built in one run', 'int', int(fb.get('maxPerRun', 1)), min=1, max=5, unit='episodes'),
         S('buildBudgetMinutes', 'Build run', 'Time a run may take', 'int', int(fb.get('budgetMinutes', 120)), min=30, max=480, unit='min',
           help='A run stops starting new work after this long.'),

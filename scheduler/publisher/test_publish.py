@@ -317,6 +317,7 @@ class InstagramSeries(unittest.TestCase):
         cards = publish.pipelines.declare(publish.pipeline_ctx())
         keys = {x['key']: x['default'] for x in cards['Anaadi · Build priority']}
         self.assertEqual((keys['mainStockDays'], keys['provenStockDays'], keys['pilotEpisodes']), (14, 9, 3))
+        self.assertIs(keys['lightSfx'], False)  # off until the owner turns it on
         role = next(x for x in cards['Anaadi · Mahagatha'] if x['key'] == 'role')
         self.assertEqual((role['default'], role['choices']), ('main', ['main', 'proven', 'pilot', 'paused']))
 
