@@ -1059,6 +1059,24 @@ class CarouselMissingSlide(unittest.TestCase):
         self.assertEqual(self.updates[-1]['carouselUrl'], 'https://ig/p')
         self.assertNotIn('carouselFailed', self.updates[-1])
 
+    def test_an_earlier_runs_job_is_followed_by_its_key_not_published_again_without_slides(self):
+        publish.inbox = self.fake
+        publish.job_exists = lambda key: True  # the job from an earlier run
+        calls = []
+        def social(body):
+            calls.append(body)
+            if body['action'] == 'publish':  # the publisher checks the body before the key: no slides, refused
+                raise RuntimeError('publish: Send video: {"driveFileId": ...}')
+            return {'job': {'id': 'j', 'status': 'done', 'result': {'url': 'https://ig/p'}}}
+        publish.social = social
+        try:
+            self.assertEqual(publish.run_carousel(self.WED), 0)
+        finally:
+            publish.social = self.saved_social
+        self.assertEqual([c['action'] for c in calls], ['get'])
+        self.assertEqual(calls[0]['key'], 'v-carousel')
+        self.assertEqual(self.updates[-1]['carouselUrl'], 'https://ig/p')
+
     def test_pilot_posts_on_the_default_account_not_the_last_channel_s(self):
         posts = []
         publish.inbox, publish.inbox_file = self.fake, lambda i, path, d=None: open(path, 'wb').close()
