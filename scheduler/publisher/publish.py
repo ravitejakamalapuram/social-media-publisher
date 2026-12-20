@@ -1689,7 +1689,8 @@ def run_carousel_(now=None):
         fresh = inbox({'action': 'get', 'id': item['id']})['item']
         inbox({'action': 'update', 'id': item['id'], 'ifVersion': fresh['version'],
                'set': {'data': dict(fresh.get('data') or {}, carouselStartedAt=data['carouselStartedAt'])}})
-    job = social(post)['job']
+    # An earlier run's job is followed by its key: a publish without the slides is refused (the body is checked before the key).
+    job = social({'action': 'get', 'key': key})['job'] if 'images' not in post else social(post)['job']
     deadline = time.time() + 5 * 60
     while job['status'] in ('queued', 'running') and time.time() < deadline:
         time.sleep(20)
