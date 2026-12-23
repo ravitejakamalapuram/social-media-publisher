@@ -1619,7 +1619,7 @@ def planned_carousel_pick(items, now):
 
 def carousel_alert(item, why):
     day = str((item.get('data') or {}).get('carouselAt') or '')[:10]  # a new date set by the owner alerts again
-    alert(f"alert-carousel-{item['id']}-{day}", f"Carousel not posted: {item.get('title') or item['id']}", why, item)
+    alert(f"alert-carousel-{item['id'][:70]}-{day}", f"Carousel not posted: {item.get('title') or item['id']}", why, item)
 
 
 def carousel_give_up(item, why):
