@@ -173,6 +173,10 @@ With only `driveFileId` the job uploads the file to Meta's upload host. That hos
 ### How do I post a Reel to a Facebook Page?
 Send `publish` with `"platform": "facebook"`, `video` and an optional `description` and `title`. `thumbnail` (`{"driveFileId": ...}`, a JPG or PNG up to 10 MB) becomes the Reel's cover; if Facebook refuses it the Reel still posts, with a warning. Add `publishAt` to let Facebook schedule it, or `"state": "draft"` to keep it unpublished on the Page. The result has `videoId` and `url`. A video over 90 s (`limits.reelSeconds`, Meta's limit for Page Reels) goes up as a normal Page video instead: Facebook fetches it from `video.url`, a public link to the same file, so send that next to `driveFileId`. Without it the job fails and says so. The result is the same: `videoId` and `url`.
 
+### In what order does a scheduled run post?
+
+Each channel's due video goes first, so it is live close to the post time. Serial episodes, one-off specials, carousels and the series engine follow, and can finish a few minutes after it.
+
 ### What video works for Reels?
 MP4 with H.264 and AAC, 9:16, 3 seconds to 15 minutes for Instagram and 3 to 90 seconds for Facebook Reels. If Instagram or Facebook can't process the video, the job fails with their reason. 
 

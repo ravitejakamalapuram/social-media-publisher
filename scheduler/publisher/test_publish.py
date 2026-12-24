@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish
@@ -1243,6 +1244,34 @@ class Occasions(unittest.TestCase):
     def test_owner_card_with_nothing_to_jump_takes_the_next_free_time(self):
         self.assertEqual(self.run_at([self.owner('mine')], '2026-12-16T20:00:00+05:30'), {'mine': '2026-12-17T18:30'})
 
+
+
+class RunOrder(unittest.TestCase):
+    def test_due_channel_posts_go_before_the_serial_uploads_and_leave_no_channel_behind(self):
+        names = ['apply_settings', 'declare_card_rules', 'sync_links', 'hold_for_slot', 'run_channel', 'run_series', 'series_groups',
+                 'run_ig_series', 'run_planned_youtube', 'run_planned_instagram', 'run_carousel', 'run_engine']
+        order = []
+
+        def channel(app):
+            publish.APP = app
+            publish.ACCOUNTS['youtube'] = 'other'
+            order.append('channel')
+            return 0
+
+        def series(*a):
+            self.assertEqual((publish.APP, publish.ACCOUNTS), (publish.DEFAULT_APP, {}))
+            order.append('series')
+            return 0
+
+        with mock.patch.multiple(publish, **{n: mock.DEFAULT for n in names}) as m, mock.patch.multiple(
+                publish, ITEM_ID='', LINKS_ONLY=False, SERIES={'A': {}}, IG_SERIES={}, CHANNELS={'Chinni': {}}):
+            for n in names:
+                m[n].return_value = 0
+            m['series_groups'].return_value = ['']
+            m['run_channel'].side_effect = channel
+            m['run_series'].side_effect = series
+            self.assertEqual(publish.run(), 0)
+        self.assertEqual(order, ['channel', 'series'])
 
 
 class HoldForSlotTest(unittest.TestCase):

@@ -1711,6 +1711,7 @@ def run_carousel_(now=None):
 
 
 def run():
+    global APP
     try:
         apply_settings()
     except Exception as e:  # a settings problem never stops a post: the defaults stay
@@ -1725,6 +1726,16 @@ def run():
     if not (ITEM_ID or POST_NOW or DRY):
         hold_for_slot()
     started = utcnow()  # the engine plans for the slot this run was started for (after any wait for a post time)
+    failed = 0
+    # The channels' due posts go first: serial uploads take minutes each and would make them miss the post time.
+    for app in CHANNELS:
+        try:
+            failed |= run_channel(app)
+        except (RuntimeError, OSError, KeyError, ValueError, TypeError) as e:  # one channel's problem never stops another's post
+            print(f'{app}: {e}')
+            failed = 1
+    APP = DEFAULT_APP  # the series post as the default channel, not as whichever channel posted last
+    ACCOUNTS.clear()
     series_failed = 0
     if not ITEM_ID:
         for name in SERIES:
@@ -1740,13 +1751,7 @@ def run():
             except (RuntimeError, OSError, KeyError, ValueError, TypeError) as e:  # never let it stop another channel's post
                 print(f'{name} instagram: {e}')
                 series_failed = 1
-    failed = series_failed
-    for app in CHANNELS:
-        try:
-            failed |= run_channel(app)
-        except (RuntimeError, OSError, KeyError, ValueError, TypeError) as e:  # one channel's problem never stops another's post
-            print(f'{app}: {e}')
-            failed = 1
+    failed |= series_failed
     if not ITEM_ID:
         try:  # one-off specials of a serialized channel, scheduled on YouTube as soon as they are approved
             failed |= run_planned_youtube()
