@@ -175,7 +175,7 @@ Send `publish` with `"platform": "facebook"`, `video` and an optional `descripti
 
 ### In what order does a scheduled run post?
 
-Each channel's due video goes first, so it is live close to the post time. Serial episodes, one-off specials, carousels and the series engine follow, and can finish a few minutes after it.
+Each channel's due video goes first, so it is live close to the post time. Serial episodes, one-off specials, carousels and the series engine follow, so they can finish later than the post time when a channel's upload is slow.
 
 ### What video works for Reels?
 MP4 with H.264 and AAC, 9:16, 3 seconds to 15 minutes for Instagram and 3 to 90 seconds for Facebook Reels. If Instagram or Facebook can't process the video, the job fails with their reason. 

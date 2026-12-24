@@ -1731,8 +1731,8 @@ def run():
     for app in CHANNELS:
         try:
             failed |= run_channel(app)
-        except (RuntimeError, OSError, KeyError, ValueError, TypeError) as e:  # one channel's problem never stops another's post
-            print(f'{app}: {e}')
+        except Exception as e:  # one channel's problem never stops another's post or the serials after it
+            print(f'{app}: {e!r}')
             failed = 1
     APP = DEFAULT_APP  # the series post as the default channel, not as whichever channel posted last
     ACCOUNTS.clear()
