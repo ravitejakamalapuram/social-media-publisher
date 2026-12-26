@@ -46,6 +46,7 @@ jobs:
           SOCIAL_URL: ${{ secrets.SOCIAL_URL }}
           SOCIAL_TOKEN: ${{ secrets.SOCIAL_TOKEN }}
           PLATFORMS: instagram,facebook,youtube
+          MOVED_TO_CADENCE: youtube,instagram,threads,linkedin  # Cadence posts these now; the Inbox must not
           POST_NOW: ${{ inputs.post_now }}
           ITEM_ID: ${{ inputs.item_id }}
           LINKS_ONLY: ${{ inputs.links_only }}

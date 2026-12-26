@@ -1647,6 +1647,8 @@ def run_carousel_(now=None):
     channels.json "carousel" (the 4-week pilot of 29 Nov 2026), made from a posted video's own frames
     (pipeline2/carousel.mjs, data.carousel = Drive ids in slide order). 1 if it failed."""
     now = now or utcnow()
+    if 'instagram' in os.environ.get('MOVED_TO_CADENCE', '').split(','):
+        return 0
     item = planned_carousel_pick(inbox({'action': 'list', 'status': 'approved', 'type': 'file', 'limit': 1000})['items'], now)
     if not item:
         items = inbox({'action': 'list', 'status': 'posted', 'type': 'video', 'limit': 1000})['items']
