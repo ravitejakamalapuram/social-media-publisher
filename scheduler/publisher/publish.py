@@ -143,10 +143,14 @@ def apply_settings():
         defaults = {x['key']: x['default'] for x in items if x.get('type') != 'info'}
         values = defaults
         try:
-            if DRY:  # read only
+            got = None
+            if not DRY:  # a dry run only reads
+                try:
+                    got = inbox({'action': 'declareSettings', 'app': app, 'settings': items}).get('values') or {}
+                except Exception as e:  # e.g. another token declared it first: the owner's values still count
+                    print(f'settings for {app}: not declared ({e}); reading the stored values')
+            if got is None:
                 got = ((inbox({'action': 'settings'}).get('apps') or {}).get(app) or {}).get('values') or {}
-            else:
-                got = inbox({'action': 'declareSettings', 'app': app, 'settings': items}).get('values') or {}
             values = dict(defaults, **{k: v for k, v in got.items() if k in defaults})
         except Exception as e:  # an older Inbox answers unknown_action; nothing here may stop a post
             print(f'settings for {app}: Inbox not reached ({e}); using defaults')
