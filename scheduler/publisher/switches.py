@@ -3,6 +3,7 @@
 Per channel and platform two ticks: Comments (read new comments and draft replies) and Posting (post there), plus a
 "Whole channel" Posting tick that pauses the channel everywhere. Everything defaults to on, and a settings problem
 never stops a job: when the Inbox can't be read, every switch stays on."""
+import os
 import re
 
 APP = 'Platform switches'
@@ -52,7 +53,10 @@ def load(inbox):
 
 
 def on(channel, platform, kind):
-    """False when the owner turned this off, for the platform or for the whole channel (posting only)."""
+    """False when the owner turned this off, for the platform or for the whole channel (posting only), and for posting
+    on a platform that has moved to Cadence (MOVED_TO_CADENCE in publish.yml)."""
+    if kind == 'posting' and platform in os.environ.get('MOVED_TO_CADENCE', '').split(','):
+        return False
     if kind == 'posting' and _values.get(f'{slug(channel)}.all.posting') is False:
         return False
     return _values.get(key(channel, platform, kind), True)
