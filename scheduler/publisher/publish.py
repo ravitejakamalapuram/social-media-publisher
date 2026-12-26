@@ -1621,12 +1621,18 @@ def planned_carousel_pick(items, now):
     return (started or sorted(due, key=lambda i: stamp(i['data']['carouselAt'])) or [None])[0]
 
 
+def carousel_alert(item, why):
+    day = str((item.get('data') or {}).get('carouselAt') or '')[:10]  # a new date set by the owner alerts again
+    alert(f"alert-carousel-{item['id'][:70]}-{day}", f"Carousel not posted: {item.get('title') or item['id']}", why, item)
+
+
 def carousel_give_up(item, why):
     """Marks a carousel that can never post as failed, so carousel_pick passes over it. 1 (this run is red)."""
     fresh = inbox({'action': 'get', 'id': item['id']})['item']
     data = dict(fresh.get('data') or {}, carouselFailed=why)
     inbox({'action': 'update', 'id': item['id'], 'ifVersion': fresh['version'], 'set': {'data': data}})
     print(f'carousel FAILED: {why}')
+    carousel_alert(item, why)
     return 1
 
 
@@ -1655,7 +1661,7 @@ def run_carousel_(now=None):
         return 0
     data, key = dict(item['data']), f"{item['id']}-carousel"
     started_at = stamp(data.get('carouselStartedAt'))
-    if data.get('carouselAt') and started_at and now - started_at > dt.timedelta(hours=12):  # a planned one that keeps failing
+    if data.get('carouselAt') and started_at and now - started_at > dt.timedelta(hours=12) and not job_exists(key):  # keeps failing; a job may have posted it
         return carousel_give_up(item, 'not posted 12 hours after it started') | run_carousel_(now)
     print(f"--- carousel: {item['id']} ({len(data['carousel'])} slides)")
     if DRY:
@@ -1706,6 +1712,7 @@ def run_carousel_(now=None):
     elif job['status'] == 'failed':
         data['carouselFailed'] = job.get('error') or 'failed'
         print(f"carousel FAILED: {data['carouselFailed']}")
+        carousel_alert(item, data['carouselFailed'])
     else:
         print('carousel still processing; the next run carries on')
     fresh = inbox({'action': 'get', 'id': item['id']})['item']

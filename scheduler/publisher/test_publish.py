@@ -1028,6 +1028,7 @@ class CarouselMissingSlide(unittest.TestCase):
         publish.CHANNELS = dict(publish.CHANNELS, **{publish.DEFAULT_APP: dict(
             publish.CHANNELS[publish.DEFAULT_APP], carousel={'days': ['Wed'], 'time': '13:00', 'until': '2026-12-27'})})
         publish.job_exists = lambda key: False
+        self.alerts = []
         publish.public_link = lambda *a: 'https://x/' + a[1]
 
     def tearDown(self):
@@ -1040,6 +1041,8 @@ class CarouselMissingSlide(unittest.TestCase):
             return {'items': [self.item]}
         if body['action'] == 'get':
             return {'item': self.item}
+        if body['action'] == 'add':
+            self.alerts.append(body)
         if body['action'] == 'update':
             self.updates.append(body['set']['data'])
             self.item = dict(self.item, data=body['set']['data'])
@@ -1053,6 +1056,7 @@ class CarouselMissingSlide(unittest.TestCase):
         publish.inbox, publish.inbox_file = self.fake, gone
         self.assertEqual(publish.run_carousel(self.WED), 1)
         self.assertIn('slide 2', self.updates[-1]['carouselFailed'])
+        self.assertEqual([a['type'] for a in self.alerts], ['todo'])
         self.assertNotIn('carouselStartedAt', self.updates[-1])  # it does not use up the day: the next video may go
         self.assertEqual(publish.run_carousel(self.WED + self.dt.timedelta(hours=1)), 0)  # the next run stays green
         self.assertIsNone(publish.carousel_pick([self.item], self.WED + self.dt.timedelta(days=3)))

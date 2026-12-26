@@ -165,6 +165,8 @@ Send `publish` with `"platform": "instagram"`, `video` and an optional `caption`
 ### How do I post a carousel to Instagram?
 Send `publish` with `"platform": "instagram"` and `images`: a list of 2 to 10 public https links to JPGs (up to 8 MB each, 4:5 or 1:1 works best), in slide order, instead of `video`. `caption`, `firstComment`, `collaborators`, `publishAt` and `key` work as for a Reel; `coverUrl` and `coverAtMs` are refused, because a carousel shows its first image. The links must stay up until the job is done. The result has `mediaId` and `url`. In `stats`, each Instagram post has `type` (`reel`, `carousel` or `image`); carousels and photos report shares and saves but no watch numbers.
 
+The scheduled publisher (`scheduler/publisher/publish.py`) posts Inbox carousels. If one cannot post (a slide is gone from Drive, Instagram refuses it, or it is not posted 12 hours after it started), it sets `data.carouselFailed` on the card and adds a to-do to the Inbox, which Telegram sends.
+
 ### Which way should I give Instagram the video?
 Best is a public link: `video: {"url": "https://...", "driveFileId": "..."}`. Instagram then fetches the file itself. The link must be a direct https link to the MP4 that anyone can open, and it must stay up until the job is done. The Drive file is the fallback: if Instagram can't fetch the link, the job uploads the Drive file instead and says so in a warning. You can send only `url`, or only `driveFileId`.
 
