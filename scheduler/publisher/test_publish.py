@@ -842,6 +842,18 @@ class Settings(unittest.TestCase):
         self.assertEqual(publish.pipelines.patch_plan(publish.lanes.load()), before)
         self.assertEqual(before, publish.lanes.load())
 
+    def test_a_refused_declare_still_obeys_the_owners_values(self):
+        def fake(body):
+            if body['action'] == 'declareSettings':
+                raise RuntimeError("declareSettings: {'code': 'forbidden'}")
+            if body['action'] == 'settings':
+                return {'apps': {switches.APP: {'values': {'chinnislokalu.all.posting': False}}}}
+            return {'channels': {'Chinni Slokalu': {'postTo': {'youtube': 'chitti'}}}}
+        publish.inbox = fake
+        publish.apply_settings()
+        self.addCleanup(switches.use, {})
+        self.assertFalse(switches.on('Chinni Slokalu', 'youtube', 'posting'))
+
     def test_an_inbox_without_settings_keeps_the_defaults(self):
         def fake(body):
             raise RuntimeError("declareSettings: {'code': 'unknown_action'}")
