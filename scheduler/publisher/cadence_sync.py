@@ -1,7 +1,6 @@
 """Sends approved Inbox videos and carousels to Cadence, and writes the published links back to their cards.
 
-Cadence posts everything except Facebook, which publish.py still posts. Run before publish.py, so a card is in
-Cadence before its Facebook post marks it posted:
+Cadence posts every platform (Anaadi one-off specials never go to Facebook). Run before publish.py:
     python3 -B -u scheduler/publisher/cadence_sync.py
 Needs INBOX_URL, INBOX_TOKEN, SOCIAL_URL, SOCIAL_TOKEN and CADENCE_TOKEN (a Cadence access token with
 channels:read, posts:read and posts:write). Without CADENCE_TOKEN it does nothing. DRY_RUN=1 only prints.
@@ -153,6 +152,7 @@ def texts(item, app):
         for name in ('instagram', 'threads'):
             post = p.post_for(name, item, data, {'seconds': 60})
             out[name] = {'content': post.get('caption') or post.get('text'), 'firstComment': p.first_comment(name, data)}
+        out['facebook'] = {'content': out['instagram']['content'], 'firstComment': p.first_comment('facebook', data)}
     else:  # a one-off of a story series (Anaadi): only the card's own words, never its internal title
         meta = data.get('meta') or {}
         yt = meta.get('youtube') or {}
@@ -283,7 +283,8 @@ def run(now=None):
             if not sendable(item) or not ours:
                 continue
             have = {c for x in mine for c in x['channelIds']}
-            channels = {k: v for k, v in CHANNELS[app].items() if v not in have and switches.on(app, k, 'posting')}
+            channels = {k: v for k, v in CHANNELS[app].items() if v not in have and switches.on(app, k, 'posting')
+                        and not (data_of(item).get('posted') or {}).get(k)}
             if item.get('type') == 'file':
                 channels = {k: v for k, v in channels.items() if k == 'instagram'}
             if mine:  # keep the time the first posts got; a finished one means the rest was skipped on purpose

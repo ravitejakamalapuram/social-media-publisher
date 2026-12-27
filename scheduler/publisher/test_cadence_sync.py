@@ -105,7 +105,13 @@ class Run(unittest.TestCase):
         sent = []
         items = [card(), card(id='idea-2', driveId='DRIVE2'), card(id='idea-3', driveId='DRIVE3', data={'handPost': True})]
         self.go(items, [post(status='scheduled')], lambda item, app, at, channels, lists: sent.append((item['id'], list(channels))))
-        self.assertEqual(sent, [('idea-2', ['youtube', 'instagram', 'threads'])])
+        self.assertEqual(sent, [('idea-2', ['youtube', 'instagram', 'threads', 'facebook'])])
+
+    def test_a_platform_already_posted_is_not_sent_again(self):
+        sent = []
+        self.go([card(data={'posted': {'facebook': 'https://fb/1'}})], [],
+                lambda item, app, at, channels, lists: sent.append(list(channels)))
+        self.assertEqual(sent, [['youtube', 'instagram', 'threads']])
 
     def test_a_card_that_only_facebook_has_posted_is_still_sent(self):
         self.assertTrue(c.sendable(card(data={'posted': {'facebook': 'https://fb/1'}})))

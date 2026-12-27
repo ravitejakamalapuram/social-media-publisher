@@ -1,13 +1,15 @@
 {
-  "_about": "cadence_sync.py: which Cadence channels each Inbox channel posts to. Facebook is not here: the Inbox publisher still posts it.",
+  "_about": "cadence_sync.py: which Cadence channels each Inbox channel posts to. Anaadi has no Facebook here: its one-off specials never go to Facebook.",
   "How To Hero": {
     "youtube": "E9B5jcxd_youtube_UCoDhTJ8Qx8UjgbXKIX9XZCg",
     "instagram": "E9B5jcxd_instagram_17841450097817645",
-    "threads": "E9B5jcxd_threads_29676169948682000"
+    "threads": "E9B5jcxd_threads_29676169948682000",
+    "facebook": "E9B5jcxd_facebook_1466108903248140"
   },
   "Chinni Slokalu": {
     "youtube": "E9B5jcxd_youtube_UC_6VpVm0CNkfd9IDuycHxOg",
-    "instagram": "E9B5jcxd_instagram_17841436577170827"
+    "instagram": "E9B5jcxd_instagram_17841436577170827",
+    "facebook": "E9B5jcxd_facebook_1549748384881659"
   },
   "Anaadi": {
     "youtube": "E9B5jcxd_youtube_UCqNQTyCxHBJLOIPYg1WYmVg",
