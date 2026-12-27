@@ -1,0 +1,19 @@
+{
+  "_about": "cadence_sync.py: which Cadence channels each Inbox channel posts to. Facebook is not here: the Inbox publisher still posts it.",
+  "How To Hero": {
+    "youtube": "E9B5jcxd_youtube_UCoDhTJ8Qx8UjgbXKIX9XZCg",
+    "instagram": "E9B5jcxd_instagram_17841450097817645",
+    "threads": "E9B5jcxd_threads_29676169948682000"
+  },
+  "Chinni Slokalu": {
+    "youtube": "E9B5jcxd_youtube_UC_6VpVm0CNkfd9IDuycHxOg",
+    "instagram": "E9B5jcxd_instagram_17841436577170827"
+  },
+  "Anaadi": {
+    "youtube": "E9B5jcxd_youtube_UCqNQTyCxHBJLOIPYg1WYmVg",
+    "instagram": "E9B5jcxd_instagram_17841416948535466",
+    "threads": "E9B5jcxd_threads_29500708492871883",
+    "bluesky": "E9B5jcxd_bluesky_didplc76szegwoyemflm5plq3ksl5w",
+    "telegram": "E9B5jcxd_telegram_-1006063103147"
+  }
+}
