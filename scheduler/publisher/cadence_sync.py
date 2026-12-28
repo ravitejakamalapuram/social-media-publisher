@@ -149,9 +149,12 @@ def texts(item, app):
             'title': yt['title'], 'categoryId': str(yt['categoryId']), 'madeForKids': yt['madeForKids'],
             **({'language': yt['language']} if yt.get('language') else {})},
             'playlist': (yt.get('playlists') or [None])[0], 'firstComment': yt.get('firstComment')}
-        for name in ('instagram', 'threads'):
-            post = p.post_for(name, item, data, {'seconds': 60})
-            out[name] = {'content': post.get('caption') or post.get('text'), 'firstComment': p.first_comment(name, data)}
+        for name in ('instagram', 'threads'):  # not post_for: it makes public video copies that Cadence does not need
+            meta = (data.get('meta') or {}).get(name) or {}
+            caption = (meta.get('text') or data.get('ig') or p.fallback_text(item, data)).strip()
+            caption = p.cap_hashtags(caption, p.limit(name, 'hashtagsMax'), f"{item['id']} {name}")
+            out[name] = {'content': p.fit(caption, p.limit(name, 'captionMax'), f"{item['id']} {name}", name),
+                         'firstComment': p.first_comment(name, data)}
         out['facebook'] = {'content': out['instagram']['content'], 'firstComment': p.first_comment('facebook', data)}
     else:  # a one-off of a story series (Anaadi): only the card's own words, never its internal title
         meta = data.get('meta') or {}

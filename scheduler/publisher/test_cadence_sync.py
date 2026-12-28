@@ -85,6 +85,15 @@ class Words(unittest.TestCase):
                          {'aiGenerated': True, 'categoryId': '27', 'language': 'te'})
         self.assertLessEqual(len(words['bluesky']['content']), 300)
 
+    def test_captions_need_no_public_video_link(self):
+        item = card(data={'app': 'How To Hero', 'ig': 'How it works #a', 'yt': 'T'})
+        def only_youtube(platform, *args):
+            self.assertEqual(platform, 'youtube')
+            return {'description': 'd', 'title': 't', 'categoryId': 28, 'madeForKids': False}
+        with mock.patch.object(c.p, 'post_for', only_youtube):
+            words = c.texts(item, 'How To Hero')
+        self.assertEqual(words['threads']['content'], 'How it works #a')
+
     def test_long_videos_skip_platforms_that_refuse_them(self):
         self.assertEqual([x for x in ('youtube', 'instagram', 'threads', 'bluesky', 'telegram') if c.fits(x, 130_000_000, 304)],
                          ['youtube', 'instagram'])
