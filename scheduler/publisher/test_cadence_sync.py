@@ -143,6 +143,13 @@ class Run(unittest.TestCase):
         self.assertTrue(c.sendable(card(data={'posted': {'facebook': 'https://fb/1'}})))
         self.assertFalse(c.sendable(card(data={'posted': {'youtube': 'https://youtu.be/x'}})))
 
+    def test_a_file_too_big_for_a_platform_is_not_uploaded_for_it_again(self):
+        sent = []
+        big = card(data={'tooBig': {'file': card()['driveId'], 'platforms': ['threads']}})
+        self.go([big], [], lambda item, app, at, channels, lists: sent.append(list(channels)))
+        self.assertEqual(sent, [['youtube', 'instagram', 'facebook']])
+        self.assertEqual(c.too_big(dict(big, driveId='A-NEW-FILE')), [])
+
     def test_without_a_token_nothing_happens(self):
         with mock.patch.dict(os.environ, {'CADENCE_TOKEN': ''}), mock.patch.object(c, 'all_posts') as listed:
             self.assertEqual(c.run(NOW), 0)

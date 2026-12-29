@@ -234,6 +234,19 @@ def schedule(item, app, at, channels, playlists):
             post['instagram'] = {'coverUrl': thumb}
         cadence('create_post', post)
         print(f"{item['id']}: {platform} scheduled {at.isoformat()}")
+    return [k for k in channels if not fits(k, size, seconds)]
+
+
+def too_big(item):
+    """Platforms an earlier run found would refuse this card's file, so it is not uploaded again for them."""
+    seen = data_of(item).get('tooBig') or {}
+    return seen.get('platforms', []) if seen.get('file') == item.get('driveId') else []
+
+
+def note_too_big(item, platforms):
+    fresh = p.inbox({'action': 'get', 'id': item['id']})['item']  # write_back may have changed it this run
+    data = dict(data_of(fresh), tooBig={'file': item.get('driveId'), 'platforms': sorted({*too_big(item), *platforms})})
+    p.inbox({'action': 'update', 'id': item['id'], 'ifVersion': fresh['version'], 'set': {'data': data}})
 
 
 def app_of(item):
@@ -297,7 +310,7 @@ def run(now=None):
                 continue
             have = {c for x in mine for c in x['channelIds']}
             channels = {k: v for k, v in CHANNELS[app].items() if v not in have and switches.on(app, k, 'posting')
-                        and not (data_of(item).get('posted') or {}).get(k)}
+                        and not (data_of(item).get('posted') or {}).get(k) and k not in too_big(item)}
             if item.get('type') == 'file':
                 photos = ('instagram', 'facebook') if app == 'Anaadi' else ('instagram',)
                 channels = {k: v for k, v in channels.items() if k in photos}
@@ -325,7 +338,9 @@ def run(now=None):
             print(f"{item['id']}: send to {', '.join(channels)} at {at.isoformat()}")
             if dry:
                 continue
-            schedule(item, app, at, channels, playlists)
+            refused = schedule(item, app, at, channels, playlists)
+            if refused:
+                note_too_big(item, refused)
             posts.append({'id': f"inbox_{item['id']}_now", 'channelIds': list(channels.values()), 'scheduledAt': at.isoformat()})
         except (RuntimeError, OSError, ValueError, KeyError) as e:  # one bad card must not stop the others
             failed = 1
