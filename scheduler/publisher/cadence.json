@@ -1,5 +1,5 @@
 {
-  "_about": "cadence_sync.py: which Cadence channels each Inbox channel posts to. Anaadi has no Facebook here: its one-off specials never go to Facebook.",
+  "_about": "cadence_sync.py: which Cadence channels each Inbox channel posts to. Anaadi posts go to Facebook too (owner, 29 Dec).",
   "How To Hero": {
     "youtube": "E9B5jcxd_youtube_UCoDhTJ8Qx8UjgbXKIX9XZCg",
     "instagram": "E9B5jcxd_instagram_17841450097817645",
@@ -15,6 +15,7 @@
     "youtube": "E9B5jcxd_youtube_UCqNQTyCxHBJLOIPYg1WYmVg",
     "instagram": "E9B5jcxd_instagram_17841416948535466",
     "threads": "E9B5jcxd_threads_29500708492871883",
+    "facebook": "E9B5jcxd_facebook_1543509822169280",
     "bluesky": "E9B5jcxd_bluesky_didplc76szegwoyemflm5plq3ksl5w",
     "telegram": "E9B5jcxd_telegram_-1006063103147"
   }

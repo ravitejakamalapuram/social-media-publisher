@@ -81,6 +81,8 @@ class Words(unittest.TestCase):
     def test_anaadi_youtube_declares_ai_category_and_language(self):
         item = card(data={'app': 'Anaadi', 'channel': 'anaadi', 'meta': {'youtube': {'title': 'T', 'text': 'word ' * 200}}})
         words = c.texts(item, 'Anaadi')
+        self.assertEqual(words['facebook']['content'], words['instagram']['content'])
+        self.assertIn('facebook', c.CHANNELS['Anaadi'])
         self.assertEqual({k: words['youtube']['youtube'][k] for k in ('aiGenerated', 'categoryId', 'language')},
                          {'aiGenerated': True, 'categoryId': '27', 'language': 'te'})
         self.assertLessEqual(len(words['bluesky']['content']), 300)
