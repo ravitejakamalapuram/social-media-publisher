@@ -25,6 +25,7 @@ CHANNELS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path
             if not k.startswith('_')}
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 NEWS_TIME = '12:30'  # news goes ahead of the daily backlog, in a slot of its own
+ALERT_AFTER = dt.timedelta(hours=24)  # an unsent card is the mover's job this long before the owner hears of it
 LEAD = dt.timedelta(minutes=20)  # a time closer than this may pass while the file uploads
 # platform: (most bytes, most seconds) a video may have there
 LIMITS = {'instagram': (300_000_000, 900), 'threads': (1_000_000_000, 300),
@@ -63,7 +64,7 @@ def posts_of(item, posts):
 
     def uses(post):
         return str(post['id']).startswith(f"inbox_{item['id']}_") or any(
-            str(m.get('name', '')).startswith(f"inbox-{item['id']}.") or
+            str(m.get('name', '')).startswith((f"inbox-{item['id']}.", f"inbox-{item['id']}-clean.")) or
             any(re.match(rf'gdrive://{re.escape(i)}(/|$)', m.get('url', '')) for i in ids)
             for m in post.get('media') or [])
     return [x for x in posts if uses(x)]
@@ -259,6 +260,14 @@ def sendable(item):
     return bool(item.get('driveId')) and not set(data.get('posted') or {}) - {'facebook'}
 
 
+def stuck(item, title, why, now):
+    """A to-do for the owner only when a card is still not in Cadence a day after its last change (its approval):
+    until then the thread that runs the move sorts it out."""
+    changed = parse(item.get('updatedAt'))
+    if changed and now - changed > ALERT_AFTER:
+        p.alert(f"alert-{item['id']}-cadence", f"{title}: {item.get('title')}", why, item)
+
+
 def run(now=None):
     if not os.environ.get('CADENCE_TOKEN'):
         print('CADENCE_TOKEN is not set: nothing sent to Cadence')
@@ -299,8 +308,8 @@ def run(now=None):
             elif p.series_name(item) and p.episode_of(item) is not None and not data_of(item).get('youtubeAt'):
                 print(f"{item['id']}: series episode, schedule by hand")
                 if not dry:
-                    p.alert(f"alert-{item['id']}-cadence", f"Schedule in Cadence: {item.get('title')}",
-                            'A series episode is approved. Its order matters, so it is scheduled by hand.', item)
+                    stuck(item, 'Schedule in Cadence',
+                          'A series episode is approved. Its order matters, so it is scheduled by hand.', now)
                 continue
             else:
                 brand = CHANNELS[app]['youtube']
@@ -311,8 +320,7 @@ def run(now=None):
             if not at:
                 print(f"{item['id']}: its posting time has passed")
                 if not dry:
-                    p.alert(f"alert-{item['id']}-cadence", f"Not in Cadence: {item.get('title')}",
-                            'Its posting time has passed. Set a new time on the card.', item)
+                    stuck(item, 'Not in Cadence', 'Its posting time has passed. Set a new time on the card.', now)
                 continue
             print(f"{item['id']}: send to {', '.join(channels)} at {at.isoformat()}")
             if dry:
@@ -323,7 +331,7 @@ def run(now=None):
             failed = 1
             print(f"{item['id']}: NOT sent to Cadence: {e}")
             if not dry:
-                p.alert(f"alert-{item['id']}-cadence", f"Not in Cadence: {item.get('title')}", str(e)[:300], item)
+                stuck(item, 'Not in Cadence', str(e)[:300], now)
     return failed
 
 

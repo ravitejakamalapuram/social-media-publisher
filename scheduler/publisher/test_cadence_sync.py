@@ -34,6 +34,21 @@ class Matching(unittest.TestCase):
                          ['a', 'b', 'inbox_idea-1_youtube'])
 
 
+    def test_a_cleaned_replacement_file_still_counts(self):
+        swapped = {'id': 'b', 'media': [{'url': 'gdrive://OTHER', 'name': 'inbox-idea-1-clean.mp4'}]}
+        self.assertEqual(c.posts_of(card(), [swapped]), [swapped])
+
+
+class Alerts(unittest.TestCase):
+    def test_the_owner_hears_only_after_a_day(self):
+        now = c.parse('2026-12-30T12:00:00Z')
+        with mock.patch.object(c.p, 'alert') as alert:
+            c.stuck({'id': 'x', 'title': 't', 'updatedAt': '2026-12-30T11:00:00Z'}, 'Not in Cadence', 'why', now)
+            alert.assert_not_called()
+            c.stuck({'id': 'x', 'title': 't', 'updatedAt': '2026-12-29T11:00:00Z'}, 'Not in Cadence', 'why', now)
+            alert.assert_called_once()
+
+
 class WriteBack(unittest.TestCase):
     links = {YT: 'https://www.youtube.com/watch?v=abcdefghijk'}
 
