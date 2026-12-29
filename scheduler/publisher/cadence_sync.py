@@ -1,6 +1,6 @@
 """Sends approved Inbox videos and carousels to Cadence, and writes the published links back to their cards.
 
-Cadence posts every platform (Anaadi one-off specials never go to Facebook). Run before publish.py:
+Cadence posts every platform. Run before publish.py:
     python3 -B -u scheduler/publisher/cadence_sync.py
 Needs INBOX_URL, INBOX_TOKEN, SOCIAL_URL, SOCIAL_TOKEN and CADENCE_TOKEN (a Cadence access token with
 channels:read, posts:read and posts:write). Without CADENCE_TOKEN it does nothing. DRY_RUN=1 only prints.
@@ -139,7 +139,7 @@ def texts(item, app):
         caption = meta.get('text') or data.get('ig')
         if not caption:
             raise ValueError('no Instagram caption (data.ig)')
-        return {'instagram': {'content': caption}}
+        return {name: {'content': caption} for name in ('instagram', 'facebook')}
     out = {}
     if app in p.CHANNELS:
         p.APP = app
@@ -169,6 +169,7 @@ def texts(item, app):
             'firstComment': p.first_comment('youtube', data)}
         out['instagram'] = {'content': caption, 'firstComment': p.first_comment('instagram', data)}
         out['threads'] = {'content': short(caption, 500)}
+        out['facebook'] = {'content': caption, 'firstComment': p.first_comment('facebook', data)}
     for name in ('bluesky', 'telegram'):
         out[name] = {'content': short(out['instagram']['content'], 300)}
     return out
@@ -289,7 +290,8 @@ def run(now=None):
             channels = {k: v for k, v in CHANNELS[app].items() if v not in have and switches.on(app, k, 'posting')
                         and not (data_of(item).get('posted') or {}).get(k)}
             if item.get('type') == 'file':
-                channels = {k: v for k, v in channels.items() if k == 'instagram'}
+                photos = ('instagram', 'facebook') if app == 'Anaadi' else ('instagram',)
+                channels = {k: v for k, v in channels.items() if k in photos}
             if mine:  # keep the time the first posts got; a finished one means the rest was skipped on purpose
                 at = parse(mine[0].get('scheduledAt'))
                 if not at or at <= now + LEAD:

@@ -515,7 +515,9 @@ def daily_limit(due, items, now):
         elif is_space(i) and space_left <= 0:
             continue  # one space story a day: five space headlines in a week read as "another space page"
         elif is_news(i):
-            if created(i) and now - created(i) > dt.timedelta(hours=NEWS_MAX_HOURS) and not (i.get('data') or {}).get('newsExpired'):
+            # once Cadence posts the videos, an approved news card must stay approved until the sync has sent it
+            if (created(i) and now - created(i) > dt.timedelta(hours=NEWS_MAX_HOURS) and not (i.get('data') or {}).get('newsExpired')
+                    and not os.environ.get('MOVED_TO_CADENCE')):
                 expire_news(i)
             elif news_left > 0:
                 keep.append(i)
