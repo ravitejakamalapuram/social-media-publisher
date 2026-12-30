@@ -11,7 +11,6 @@ Meta's rules decide the rest: one private reply per comment, only within 7 days 
 go live within a few days of the ask. Older comments are counted as expired and skipped. Each run sends at most
 MAX_PER_RUN per post; the card keeps a cursor (data.commentDms) so a run never rereads what it handled, and the
 publisher answers a repeat for the same comment with the first send, so a rerun never DMs twice.
-Keyword comments on an asking post don't become Inbox reply cards (replies.py asks is_ask_comment).
 
 Needs INBOX_URL, INBOX_TOKEN, SOCIAL_URL and SOCIAL_TOKEN. --dry-run prints what it would send.
 """
@@ -48,7 +47,7 @@ def keywords(item):
 
 def matches(text, words):
     """True when the comment is just the keyword, once or repeated ("Govinda Govinda 🙏"). A comment that only
-    mentions it ("Who was Nachiketa's father?") is a question, not an ask: it gets a reply card, not a DM."""
+    mentions it ("Who was Nachiketa's father?") is a question, not an ask: it gets no DM."""
     t = letters(text)
     return bool(t) and any(len(t) % len(w) == 0 and t == w * (len(t) // len(w)) for w in words)
 
@@ -65,20 +64,6 @@ def next_part(item, items):
 
 def asking(items):
     return [i for i in items if keywords(i)]
-
-
-def is_ask_comment(items, platform, video_id, text, now=None):
-    """True for a keyword comment on an asking post that dms.py will answer, so it needs no Inbox reply card."""
-    now = now or dt.datetime.now(dt.timezone.utc)
-    if platform not in PLATFORMS:
-        return False
-    for i in asking(items):
-        if str(((i.get('data') or {}).get('postedIds') or {}).get(platform)) != str(video_id) or not matches(text, keywords(i)):
-            continue
-        nxt = next_part(i, items)
-        live = ((nxt or {}).get('data') or {}).get('postedTimes', {}).get(platform) if nxt else None
-        return not (live and now - when(live) > dt.timedelta(days=KEEP_DAYS))
-    return False
 
 
 def save(item, state):

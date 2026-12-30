@@ -7,7 +7,6 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish
-import replies
 import switches
 
 
@@ -107,89 +106,16 @@ class PostFor(unittest.TestCase):
             self.assertNotIn('thumbnail', post)
 
 
-class QuotedReply(unittest.TestCase):
-    def test_instruction_notes(self):
-        self.assertEqual(replies.quoted_reply('just say "🙏 Thank you"'), '🙏 Thank you')
-        self.assertEqual(replies.quoted_reply('🙏 Thank you just say "🙏 Thank you "'), '🙏 Thank you')
-        self.assertEqual(replies.quoted_reply("just say 'Thanks'"), 'Thanks')
-        self.assertEqual(replies.quoted_reply('reply: “జై శ్రీరామ్ 🙏”'), 'జై శ్రీరామ్ 🙏')
-
-    def test_other_notes(self):
-        self.assertEqual(replies.quoted_reply('too formal, make it warmer'), '')
-        self.assertEqual(replies.quoted_reply('Glad you liked "Hanuman Chalisa"'), '')
-        self.assertEqual(replies.quoted_reply(''), '')
-        self.assertEqual(replies.quoted_reply('don\'t say "sorry"'), '')
-        self.assertEqual(replies.quoted_reply('no reply: spam, say "x"'), '')
-
-class ReplyPosted(unittest.TestCase):
-    def test_a_reply_another_run_claimed_is_not_posted(self):
-        item = {'id': 'reply-yt-1', 'status': 'approved', 'note': '', 'data': {'platform': 'youtube', 'commentId': '1', 'reply': 'Thanks'}}
-        posted = []
-
-        def fake_inbox(req):
-            if req['action'] == 'list':
-                return {'items': [item] if req['status'] == 'approved' else []}
-            raise RuntimeError('already_claimed: replies holds it')
-        old = (replies.inbox, replies.social, replies.DRY)
-        replies.inbox, replies.social, replies.DRY = fake_inbox, lambda req: posted.append(req), False
-        try:
-            self.assertEqual(replies.post_approved(), 0)
-        finally:
-            replies.inbox, replies.social, replies.DRY = old
-        self.assertEqual(posted, [])
-
-    def test_posted_is_the_platform_link_so_the_inbox_live_card_has_a_button(self):
-        item = {'id': 'reply-ig-1', 'status': 'approved', 'note': '', 'data': {'platform': 'instagram', 'commentId': '1', 'reply': 'Thank you',
-                                                      'url': 'https://www.instagram.com/reel/x/'}}
-        sent = []
-        old = (replies.inbox, replies.social, replies.DRY)
-        replies.inbox = lambda req: {'items': [item] if req['status'] == 'approved' else []} if req['action'] == 'list' else sent.append(req) or {}
-        replies.social = lambda req: {'reply': {'id': 'r9'}}
-        replies.DRY = False
-        try:
-            self.assertEqual(replies.post_approved(), 0)
-        finally:
-            replies.inbox, replies.social, replies.DRY = old
-        self.assertEqual([r['action'] for r in sent], ['claim', 'update'])  # claimed before posting
-        data = sent[1]['set']['data']
-        self.assertEqual(data['posted'], {'instagram': 'https://www.instagram.com/reel/x/'})
-        self.assertEqual((data['replied']['text'], data['replied']['replyId']), ('Thank you', 'r9'))
-
-
-    def run_with(self, items):
-        sent, social = [], []
-        old = (replies.inbox, replies.social, replies.DRY)
-        replies.inbox = lambda req: {'items': [i for i in items if i['status'] == req['status']]} if req['action'] == 'list' else sent.append(req) or {}
-        replies.social = lambda req: social.append(req) or {'reply': {'id': 'r9'}}
-        replies.DRY = False
-        try:
-            self.assertEqual(replies.post_approved(), 0)
-        finally:
-            replies.inbox, replies.social, replies.DRY = old
-        return social
-
-    def test_approved_posts_the_draft_even_with_a_note(self):
-        social = self.run_with([{'id': 'a', 'status': 'approved', 'note': 'looks good', 'data': {'platform': 'instagram', 'commentId': '1', 'reply': 'Draft 🙏'}}])
-        self.assertEqual([s['text'] for s in social], ['Draft 🙏'])
-
-    def test_rejected_with_a_quoted_reply_posts_it_after_deleting_the_wrong_one(self):
-        social = self.run_with([
-            {'id': 'b', 'status': 'rejected', 'note': 'just say "🙏 Thank you"', 'data': {'platform': 'instagram', 'commentId': '2', 'reply': 'x', 'replaceReplyId': 'old1'}},
-            {'id': 'c', 'status': 'rejected', 'note': 'no reply: spam', 'data': {'platform': 'instagram', 'commentId': '3', 'reply': 'x'}},
-            {'id': 'd', 'status': 'rejected', 'note': 'say "hi"', 'data': {'platform': 'instagram', 'commentId': '4', 'replied': {'text': 'hi'}}},
-        ])
-        self.assertEqual([(s['action'], s.get('replyId') or s.get('text')) for s in social], [('deleteReply', 'old1'), ('reply', '🙏 Thank you')])
-
-
 class PlatformSwitches(unittest.TestCase):
     CH = {'How To Hero': {'postTo': {'youtube': '', 'threads': ''}}, 'Anaadi': {'postTo': {'youtube': 'anaadi'}}, 'Empty': {}}
 
     def tearDown(self):
         switches.use({})
 
-    def test_declares_a_comments_and_a_posting_tick_per_platform_and_a_whole_channel_tick(self):
+    def test_declares_a_posting_tick_per_platform_and_a_whole_channel_tick(self):
         keys = [(x['section'], x['col'], x['label']) for x in switches.declare(self.CH)]
-        self.assertIn(('How To Hero', 'Threads', 'Comments'), keys)
+        self.assertIn(('How To Hero', 'Threads', 'Posting'), keys)
+        self.assertFalse([k for k in keys if k[2] == 'Comments'])
         self.assertIn(('How To Hero', 'Whole channel', 'Posting'), keys)
         self.assertIn(('Anaadi', 'YouTube', 'Posting'), keys)
         self.assertFalse([k for k in keys if k[0] == 'Empty'])
@@ -197,57 +123,25 @@ class PlatformSwitches(unittest.TestCase):
 
     def test_everything_is_on_until_the_owner_turns_it_off(self):
         switches.use({})
-        self.assertTrue(switches.on('How To Hero', 'threads', 'comments'))
-        switches.use({'howtohero.threads.comments': False, 'anaadi.all.posting': False})
-        self.assertFalse(switches.on('How To Hero', 'threads', 'comments'))
         self.assertTrue(switches.on('How To Hero', 'threads', 'posting'))
+        switches.use({'howtohero.threads.posting': False, 'anaadi.all.posting': False})
+        self.assertFalse(switches.on('How To Hero', 'threads', 'posting'))
+        self.assertTrue(switches.on('How To Hero', 'youtube', 'posting'))
         self.assertFalse(switches.on('Anaadi', 'youtube', 'posting'))  # the whole channel is paused
-        self.assertTrue(switches.on('Anaadi', 'youtube', 'comments'))  # pausing posts leaves comments alone
 
     def test_an_unreadable_inbox_leaves_every_switch_on(self):
         def broken(_):
             raise RuntimeError('down')
-        switches.use({'howtohero.threads.comments': False})
+        switches.use({'howtohero.threads.posting': False})
         switches.load(broken)
-        self.assertFalse(switches.on('How To Hero', 'threads', 'comments'))  # a failed read keeps what was loaded before
+        self.assertFalse(switches.on('How To Hero', 'threads', 'posting'))  # a failed read keeps what was loaded before
         switches.use({})
         switches.load(broken)
-        self.assertTrue(switches.on('How To Hero', 'threads', 'comments'))
+        self.assertTrue(switches.on('How To Hero', 'threads', 'posting'))
 
-    def test_comment_reading_and_posting_follow_the_switches(self):
-        switches.use({'anaadi.threads.comments': False})
-        got = replies.accounts({'Anaadi': {'postTo': {'youtube': 'anaadi', 'threads': ''}}})
-        self.assertEqual([a[2] for a in got if a[0] == 'Anaadi'], ['youtube'])
+    def test_posting_follows_the_switches(self):
         switches.use({'anaadi.instagram.posting': False})
         self.assertIsNone(publish.series_account('anaadi', 'instagram', 'x'))
-
-
-class ReplyAccounts(unittest.TestCase):
-    def test_every_channel_with_its_own_account_and_main_accounts_only_for_the_default(self):
-        got = replies.accounts({
-            'How To Hero': {'postTo': {'youtube': '', 'instagram': '', 'linkedin': ''}, 'icon': '🦸'},
-            'Anaadi': {'postTo': {'youtube': 'anaadi'}},
-            'Broken': {'postTo': {'youtube': ''}},
-            'Empty': {}})
-        self.assertIn(('How To Hero', '🦸', 'youtube', ''), got)
-        self.assertIn(('How To Hero', '🦸', 'instagram', ''), got)
-        self.assertNotIn('linkedin', [a[2] for a in got])
-        self.assertIn(('Anaadi', '💬', 'youtube', 'anaadi'), got)
-        self.assertFalse([a for a in got if a[0] in ('Broken', 'Empty')])
-        self.assertFalse([a for a in got if a[0] != 'How To Hero' and not a[3]])
-
-    def test_threads_replies_are_read_where_post_to_names_threads(self):
-        got = replies.accounts({'How To Hero': {'postTo': {'threads': ''}}})
-        self.assertIn(('How To Hero', '🦸', 'threads', ''), got)
-        self.assertTrue(replies.item_id('threads', 'ABC_1').startswith('reply-th-'))
-
-    def test_the_default_channel_keeps_its_main_accounts_when_its_post_to_is_empty(self):
-        for channels in ({}, {'How To Hero': {'postToError': 'bad cell'}, 'Chinni Slokalu': {'postTo': {'youtube': 'chitti'}}}):
-            got = replies.accounts(channels)
-            self.assertEqual(sorted(a[2] for a in got if a[0] == 'How To Hero'), ['facebook', 'instagram', 'youtube'])
-        self.assertIn(('Chinni Slokalu', '💬', 'youtube', 'chitti'), got)
-
-
 
 
 class InstagramSeries(unittest.TestCase):
