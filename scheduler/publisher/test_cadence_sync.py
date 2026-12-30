@@ -34,6 +34,21 @@ class Matching(unittest.TestCase):
                          ['a', 'b', 'inbox_idea-1_youtube'])
 
 
+    def test_a_cleaned_replacement_file_still_counts(self):
+        swapped = {'id': 'b', 'media': [{'url': 'gdrive://OTHER', 'name': 'inbox-idea-1-clean.mp4'}]}
+        self.assertEqual(c.posts_of(card(), [swapped]), [swapped])
+
+
+class Alerts(unittest.TestCase):
+    def test_the_owner_hears_only_after_a_day(self):
+        now = c.parse('2026-12-30T12:00:00Z')
+        with mock.patch.object(c.p, 'alert') as alert:
+            c.stuck({'id': 'x', 'title': 't', 'updatedAt': '2026-12-30T11:00:00Z'}, 'Not in Cadence', 'why', now)
+            alert.assert_not_called()
+            c.stuck({'id': 'x', 'title': 't', 'updatedAt': '2026-12-29T11:00:00Z'}, 'Not in Cadence', 'why', now)
+            alert.assert_called_once()
+
+
 class WriteBack(unittest.TestCase):
     links = {YT: 'https://www.youtube.com/watch?v=abcdefghijk'}
 
@@ -127,6 +142,13 @@ class Run(unittest.TestCase):
     def test_a_card_that_only_facebook_has_posted_is_still_sent(self):
         self.assertTrue(c.sendable(card(data={'posted': {'facebook': 'https://fb/1'}})))
         self.assertFalse(c.sendable(card(data={'posted': {'youtube': 'https://youtu.be/x'}})))
+
+    def test_a_file_too_big_for_a_platform_is_not_uploaded_for_it_again(self):
+        sent = []
+        big = card(data={'tooBig': {'file': card()['driveId'], 'platforms': ['threads']}})
+        self.go([big], [], lambda item, app, at, channels, lists: sent.append(list(channels)))
+        self.assertEqual(sent, [['youtube', 'instagram', 'facebook']])
+        self.assertEqual(c.too_big(dict(big, driveId='A-NEW-FILE')), [])
 
     def test_without_a_token_nothing_happens(self):
         with mock.patch.dict(os.environ, {'CADENCE_TOKEN': ''}), mock.patch.object(c, 'all_posts') as listed:

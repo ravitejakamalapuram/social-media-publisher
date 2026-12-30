@@ -25,6 +25,7 @@ CHANNELS = {k: v for k, v in json.load(open(os.path.join(os.path.dirname(os.path
             if not k.startswith('_')}
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 NEWS_TIME = '12:30'  # news goes ahead of the daily backlog, in a slot of its own
+ALERT_AFTER = dt.timedelta(hours=24)  # an unsent card is the mover's job this long before the owner hears of it
 LEAD = dt.timedelta(minutes=20)  # a time closer than this may pass while the file uploads
 # platform: (most bytes, most seconds) a video may have there
 LIMITS = {'instagram': (300_000_000, 900), 'threads': (1_000_000_000, 300),
@@ -63,7 +64,7 @@ def posts_of(item, posts):
 
     def uses(post):
         return str(post['id']).startswith(f"inbox_{item['id']}_") or any(
-            str(m.get('name', '')).startswith(f"inbox-{item['id']}.") or
+            str(m.get('name', '')).startswith((f"inbox-{item['id']}.", f"inbox-{item['id']}-clean.")) or
             any(re.match(rf'gdrive://{re.escape(i)}(/|$)', m.get('url', '')) for i in ids)
             for m in post.get('media') or [])
     return [x for x in posts if uses(x)]
@@ -233,6 +234,19 @@ def schedule(item, app, at, channels, playlists):
             post['instagram'] = {'coverUrl': thumb}
         cadence('create_post', post)
         print(f"{item['id']}: {platform} scheduled {at.isoformat()}")
+    return [k for k in channels if not fits(k, size, seconds)]
+
+
+def too_big(item):
+    """Platforms an earlier run found would refuse this card's file, so it is not uploaded again for them."""
+    seen = data_of(item).get('tooBig') or {}
+    return seen.get('platforms', []) if seen.get('file') == item.get('driveId') else []
+
+
+def note_too_big(item, platforms):
+    fresh = p.inbox({'action': 'get', 'id': item['id']})['item']  # write_back may have changed it this run
+    data = dict(data_of(fresh), tooBig={'file': item.get('driveId'), 'platforms': sorted({*too_big(item), *platforms})})
+    p.inbox({'action': 'update', 'id': item['id'], 'ifVersion': fresh['version'], 'set': {'data': data}})
 
 
 def app_of(item):
@@ -257,6 +271,14 @@ def sendable(item):
         return bool(data.get('carousel') and data.get('carouselAt') and not data.get('carouselPostedAt'))
     # Facebook may have gone out first: only a platform Cadence posts to shows the video was published already
     return bool(item.get('driveId')) and not set(data.get('posted') or {}) - {'facebook'}
+
+
+def stuck(item, title, why, now):
+    """A to-do for the owner only when a card is still not in Cadence a day after its last change (its approval):
+    until then the thread that runs the move sorts it out."""
+    changed = parse(item.get('updatedAt'))
+    if changed and now - changed > ALERT_AFTER:
+        p.alert(f"alert-{item['id']}-cadence", f"{title}: {item.get('title')}", why, item)
 
 
 def run(now=None):
@@ -288,7 +310,7 @@ def run(now=None):
                 continue
             have = {c for x in mine for c in x['channelIds']}
             channels = {k: v for k, v in CHANNELS[app].items() if v not in have and switches.on(app, k, 'posting')
-                        and not (data_of(item).get('posted') or {}).get(k)}
+                        and not (data_of(item).get('posted') or {}).get(k) and k not in too_big(item)}
             if item.get('type') == 'file':
                 photos = ('instagram', 'facebook') if app == 'Anaadi' else ('instagram',)
                 channels = {k: v for k, v in channels.items() if k in photos}
@@ -299,8 +321,8 @@ def run(now=None):
             elif p.series_name(item) and p.episode_of(item) is not None and not data_of(item).get('youtubeAt'):
                 print(f"{item['id']}: series episode, schedule by hand")
                 if not dry:
-                    p.alert(f"alert-{item['id']}-cadence", f"Schedule in Cadence: {item.get('title')}",
-                            'A series episode is approved. Its order matters, so it is scheduled by hand.', item)
+                    stuck(item, 'Schedule in Cadence',
+                          'A series episode is approved. Its order matters, so it is scheduled by hand.', now)
                 continue
             else:
                 brand = CHANNELS[app]['youtube']
@@ -311,19 +333,20 @@ def run(now=None):
             if not at:
                 print(f"{item['id']}: its posting time has passed")
                 if not dry:
-                    p.alert(f"alert-{item['id']}-cadence", f"Not in Cadence: {item.get('title')}",
-                            'Its posting time has passed. Set a new time on the card.', item)
+                    stuck(item, 'Not in Cadence', 'Its posting time has passed. Set a new time on the card.', now)
                 continue
             print(f"{item['id']}: send to {', '.join(channels)} at {at.isoformat()}")
             if dry:
                 continue
-            schedule(item, app, at, channels, playlists)
+            refused = schedule(item, app, at, channels, playlists)
             posts.append({'id': f"inbox_{item['id']}_now", 'channelIds': list(channels.values()), 'scheduledAt': at.isoformat()})
+            if refused:
+                note_too_big(item, refused)
         except (RuntimeError, OSError, ValueError, KeyError) as e:  # one bad card must not stop the others
             failed = 1
             print(f"{item['id']}: NOT sent to Cadence: {e}")
             if not dry:
-                p.alert(f"alert-{item['id']}-cadence", f"Not in Cadence: {item.get('title')}", str(e)[:300], item)
+                stuck(item, 'Not in Cadence', str(e)[:300], now)
     return failed
 
 
