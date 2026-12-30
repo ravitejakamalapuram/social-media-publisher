@@ -248,7 +248,7 @@ def schedule(item, app, at, channels, playlists):
                 small = None
             if not small:
                 print(f"{item['id']}: telegram skipped, the video cannot be made small enough and still look decent")
-        except (RuntimeError, OSError, ValueError) as e:  # the other channels still go; a later run tries again
+        except (RuntimeError, OSError, ValueError, ArithmeticError) as e:  # the other channels still go; a later run tries again
             failed = ['telegram']
             print(f"{item['id']}: telegram NOT sent this run: {e}")
     for platform, channel_id in channels.items():
