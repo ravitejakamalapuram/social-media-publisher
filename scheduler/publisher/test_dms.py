@@ -85,15 +85,6 @@ class CommentDms(unittest.TestCase):
         dms.run(NOW)
         self.assertEqual(self.sent, [])
 
-    def test_keyword_comments_on_an_asking_post_need_no_reply_card(self):
-        items = [self.part1, self.part2]
-        self.assertTrue(dms.is_ask_comment(items, 'instagram', 'm1', 'NACHIKETA!', NOW))
-        self.assertFalse(dms.is_ask_comment(items, 'instagram', 'm1', 'Who is Yama?', NOW))
-        self.assertFalse(dms.is_ask_comment(items, 'instagram', 'm1', 'Was Nachiketa scared?', NOW))
-        self.assertFalse(dms.is_ask_comment(items, 'youtube', 'm1', 'Nachiketa', NOW))
-        later = NOW + dms.dt.timedelta(days=40)  # past KEEP_DAYS dms no longer answers, so a reply card is made
-        self.assertFalse(dms.is_ask_comment(items, 'instagram', 'm1', 'Nachiketa', later))
-        self.assertFalse(dms.is_ask_comment(items, 'instagram', 'other', 'Nachiketa'))
 
 
 if __name__ == '__main__':

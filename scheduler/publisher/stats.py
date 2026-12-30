@@ -339,7 +339,7 @@ def main():
                     body['sources'] = SOURCES
                     if os.environ.get('GITHUB_REPOSITORY'):  # lets the dashboard's "Post now" start publish.yml here,
                         # and the Inbox's timer start it at the daily slots in TIMES (IST), since GitHub's schedule never fired
-                        body['publish'] = {'repo': os.environ['GITHUB_REPOSITORY'], 'workflow': 'publish.yml', 'replies': 'replies.yml',
+                        body['publish'] = {'repo': os.environ['GITHUB_REPOSITORY'], 'workflow': 'publish.yml',
                                            'times': times(), 'first': ['news']}
                         body['jobs'] = job_list
                 r = inbox(body)
