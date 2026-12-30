@@ -278,13 +278,13 @@ def schedule(item, app, at, channels, playlists):
 
 def too_big(item):
     """Platforms an earlier run found would refuse this card's file, so it is not uploaded again for them."""
-    seen = data_of(item).get('tooBig') or {}
+    seen = data_of(item).get('refused') or {}
     return seen.get('platforms', []) if seen.get('file') == item.get('driveId') else []
 
 
 def note_too_big(item, platforms):
     fresh = p.inbox({'action': 'get', 'id': item['id']})['item']  # write_back may have changed it this run
-    data = dict(data_of(fresh), tooBig={'file': item.get('driveId'), 'platforms': sorted({*too_big(item), *platforms})})
+    data = dict(data_of(fresh), refused={'file': item.get('driveId'), 'platforms': sorted({*too_big(item), *platforms})})
     p.inbox({'action': 'update', 'id': item['id'], 'ifVersion': fresh['version'], 'set': {'data': data}})
 
 
@@ -331,7 +331,9 @@ def run(now=None):
     items = p.inbox({'action': 'list', 'status': 'approved,posted', 'type': 'video', 'limit': 1000})['items']
     items += p.inbox({'action': 'list', 'status': 'approved', 'type': 'file', 'limit': 1000})['items']
     playlists, failed = {}, 0
-    for item in sorted(items, key=lambda i: (not p.is_news(i), i.get('slot') or '9999', i['id'])):
+    # a card already partly in Cadence goes last, so filling its missing channels never starves a new approval
+    order = lambda i: (bool(sendable(i) and posts_of(i, posts)), not p.is_news(i), i.get('slot') or '9999', i['id'])
+    for item in sorted(items, key=order):
         app = app_of(item)
         if not app:
             continue
