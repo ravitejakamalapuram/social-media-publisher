@@ -339,9 +339,9 @@ def run(now=None):
             if dry:
                 continue
             refused = schedule(item, app, at, channels, playlists)
+            posts.append({'id': f"inbox_{item['id']}_now", 'channelIds': list(channels.values()), 'scheduledAt': at.isoformat()})
             if refused:
                 note_too_big(item, refused)
-            posts.append({'id': f"inbox_{item['id']}_now", 'channelIds': list(channels.values()), 'scheduledAt': at.isoformat()})
         except (RuntimeError, OSError, ValueError, KeyError) as e:  # one bad card must not stop the others
             failed = 1
             print(f"{item['id']}: NOT sent to Cadence: {e}")
