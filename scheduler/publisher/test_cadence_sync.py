@@ -150,6 +150,19 @@ class Run(unittest.TestCase):
         self.assertEqual(sent, [['youtube', 'instagram', 'facebook']])
         self.assertEqual(c.too_big(dict(big, driveId='A-NEW-FILE')), [])
 
+    def test_telegram_alone_gets_a_smaller_copy_of_a_big_video(self):
+        def schedule(small):
+            made = []
+            def upload(item_id, drive_id, name, mime, smaller=False):
+                return small if smaller else ('big', 60_000_000, 60)
+            with mock.patch.object(c, 'upload', upload), \
+                    mock.patch.object(c, 'texts', lambda *a: {k: {'content': 'x'} for k in ('threads', 'telegram')}), \
+                    mock.patch.object(c, 'cadence', lambda name, args: made.append(args['mediaUrls'])):
+                refused = c.schedule(card(), 'Anaadi', NOW, {'threads': 'A', 'telegram': 'B'}, {})
+            return made, refused
+        self.assertEqual(schedule(('small', 40_000_000, 60)), ([['big'], ['small']], []))
+        self.assertEqual(schedule(None), ([['big']], ['telegram']))
+
     def test_without_a_token_nothing_happens(self):
         with mock.patch.dict(os.environ, {'CADENCE_TOKEN': ''}), mock.patch.object(c, 'all_posts') as listed:
             self.assertEqual(c.run(NOW), 0)

@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -30,6 +31,8 @@ LEAD = dt.timedelta(minutes=20)  # a time closer than this may pass while the fi
 # platform: (most bytes, most seconds) a video may have there
 LIMITS = {'instagram': (300_000_000, 900), 'threads': (1_000_000_000, 300),
           'bluesky': (100_000_000, 180), 'telegram': (50_000_000, None)}
+SHRINK_BYTES = 40_000_000  # size aimed at for the smaller Telegram copy
+SHRINK_MIN_KBPS = 1500  # below this video bitrate (a video over about 3 minutes) the copy looks bad: skip Telegram
 
 
 def data_of(item):
@@ -176,11 +179,34 @@ def texts(item, app):
     return out
 
 
-def upload(item_id, drive_id, name, mime):
-    """A copy of the card's file that Cadence can open. Gives (mediaUrl, size in bytes, seconds or None)."""
+def shrink(src, out):
+    """Re-encodes src to about SHRINK_BYTES. False when it is too long to look decent at that size."""
+    try:
+        seconds = float(subprocess.check_output(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', src]).decode().strip())
+        kbps = int(SHRINK_BYTES * 8 / seconds / 1000) - 128
+        if kbps < SHRINK_MIN_KBPS:
+            return False
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:v', 'libx264', '-preset', 'medium',
+                        '-b:v', f'{kbps}k', '-maxrate', f'{kbps * 13 // 10}k', '-bufsize', f'{kbps * 2}k',
+                        '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out],
+                       check=True, timeout=600)
+    except subprocess.SubprocessError as e:
+        raise RuntimeError(f'could not make the smaller copy: {e}') from e
+    return True
+
+
+def upload(item_id, drive_id, name, mime, smaller=False):
+    """A copy of the card's file that Cadence can open. Gives (mediaUrl, size in bytes, seconds or None).
+    smaller: upload a re-encoded copy instead, or give None when the video is too long for one."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, name)
         p.inbox_file(item_id, path, drive_id)
+        if smaller:
+            small = os.path.join(d, 'small.mp4')
+            if not shrink(path, small):
+                return None
+            path = small
         with open(path, 'rb') as f:
             head = f.read(4)
             f.seek(0)
@@ -213,11 +239,24 @@ def schedule(item, app, at, channels, playlists):
         url, size, seconds = upload(item['id'], item['driveId'], f"inbox-{item['id']}.mp4", 'video/mp4')
         media = [url]
         thumb = upload(item['id'], data['thumb'], f"inbox-{item['id']}-thumb.jpg", 'image')[0] if data.get('thumb') else None
+    small = None  # Telegram alone gets a smaller copy of a video over its limit
+    failed = []
+    if 'telegram' in channels and not data.get('carousel') and not fits('telegram', size, seconds):
+        try:
+            small = upload(item['id'], item['driveId'], f"inbox-{item['id']}.tg.mp4", 'video/mp4', smaller=True)
+            if small and not fits('telegram', small[1], small[2]):
+                small = None
+            if not small:
+                print(f"{item['id']}: telegram skipped, the video cannot be made small enough and still look decent")
+        except (RuntimeError, OSError, ValueError) as e:  # the other channels still go; a later run tries again
+            failed = ['telegram']
+            print(f"{item['id']}: telegram NOT sent this run: {e}")
     for platform, channel_id in channels.items():
-        if platform not in words or not fits(platform, size, seconds):
+        shrunk = platform == 'telegram' and small
+        if platform not in words or not (shrunk or fits(platform, size, seconds)):
             continue
         w = words[platform]
-        post = {'channelIds': [channel_id], 'content': w['content'], 'mediaUrls': media, 'scheduledAt': at.isoformat()}
+        post = {'channelIds': [channel_id], 'content': w['content'], 'mediaUrls': [small[0]] if shrunk else media, 'scheduledAt': at.isoformat()}
         if w.get('firstComment'):
             post['firstComment'] = w['firstComment']
         if platform == 'youtube' and w.get('youtube'):
@@ -234,7 +273,7 @@ def schedule(item, app, at, channels, playlists):
             post['instagram'] = {'coverUrl': thumb}
         cadence('create_post', post)
         print(f"{item['id']}: {platform} scheduled {at.isoformat()}")
-    return [k for k in channels if not fits(k, size, seconds)]
+    return [k for k in channels if not fits(k, size, seconds) and not (k == 'telegram' and (small or failed))]
 
 
 def too_big(item):
