@@ -145,10 +145,30 @@ class Run(unittest.TestCase):
 
     def test_a_file_too_big_for_a_platform_is_not_uploaded_for_it_again(self):
         sent = []
-        big = card(data={'tooBig': {'file': card()['driveId'], 'platforms': ['threads']}})
+        big = card(data={'refused': {'file': card()['driveId'], 'platforms': ['threads']}})
         self.go([big], [], lambda item, app, at, channels, lists: sent.append(list(channels)))
         self.assertEqual(sent, [['youtube', 'instagram', 'facebook']])
         self.assertEqual(c.too_big(dict(big, driveId='A-NEW-FILE')), [])
+
+    def test_telegram_alone_gets_a_smaller_copy_of_a_big_video(self):
+        def schedule(small):
+            made = []
+            def upload(item_id, drive_id, name, mime, smaller=False):
+                return small if smaller else ('big', 60_000_000, 60)
+            with mock.patch.object(c, 'upload', upload), \
+                    mock.patch.object(c, 'texts', lambda *a: {k: {'content': 'x'} for k in ('threads', 'telegram')}), \
+                    mock.patch.object(c, 'cadence', lambda name, args: made.append(args['mediaUrls'])):
+                refused = c.schedule(card(), 'Anaadi', NOW, {'threads': 'A', 'telegram': 'B'}, {})
+            return made, refused
+        self.assertEqual(schedule(('small', 40_000_000, 60)), ([['big'], ['small']], []))
+        self.assertEqual(schedule(None), ([['big']], ['telegram']))
+
+    def test_a_new_card_goes_before_one_that_only_misses_a_channel(self):
+        sent = []
+        self.go([card(), card(id='idea-2', driveId='DRIVE2', slot='2027-03-01T19:30:00+05:30')],
+                [post(status='scheduled', url='gdrive://x', pid='inbox_idea-1_yt') | {'media': [{'name': 'inbox-idea-1.mp4'}]}],
+                lambda item, *a: sent.append(item['id']))
+        self.assertEqual(sent, ['idea-2', 'idea-1'])
 
     def test_without_a_token_nothing_happens(self):
         with mock.patch.dict(os.environ, {'CADENCE_TOKEN': ''}), mock.patch.object(c, 'all_posts') as listed:

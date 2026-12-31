@@ -37,6 +37,7 @@ jobs:
       # Approved videos go to Cadence, and published links come back to their cards. Before publish.py, so a card is
       # in Cadence before its Facebook post marks it posted. Does nothing until the CADENCE_TOKEN secret exists.
       - run: python3 -B -u scheduler/publisher/cadence_sync.py
+        id: cadence
         if: ${{ !inputs.links_only }}
         continue-on-error: true  # a Cadence problem never stops the Facebook post
         timeout-minutes: 30
@@ -69,3 +70,8 @@ jobs:
           INBOX_TOKEN: ${{ secrets.INBOX_TOKEN }}
           SOCIAL_URL: ${{ secrets.SOCIAL_URL }}
           SOCIAL_TOKEN: ${{ secrets.SOCIAL_TOKEN }}
+      # The Cadence step carries on after an error so Facebook still posts; this turns the run red afterwards.
+      - if: ${{ !cancelled() && steps.cadence.outcome == 'failure' }}
+        run: |
+          echo "::error::The Cadence sync failed or timed out; some approved cards may not be in Cadence. See its step log."
+          exit 1
